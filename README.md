@@ -45,35 +45,49 @@ apc64-overlay step 2
 apc64-overlay clear
 apc64-overlay target
 apc64-overlay state
-apc64-overlay events          # recent decoded events with monotonic seq
-apc64-overlay events 42       # only events after seq 42
+apc64-overlay events                 # recent decoded events with monotonic seq
+apc64-overlay events 42              # only events after seq 42
+apc64-overlay watch                  # stream live decoded events as NDJSON
+apc64-overlay watch --from 42 --count 5
 
-# APC64 hardware ownership & control (DAW host mode)
+# Note-view pad calibration & live chord recognition
+apc64-overlay calibrate start        # interactive 2-tap calibration (bottom-left, top-right)
+apc64-overlay calibrate set C2 F#5   # explicit grid bounds
+apc64-overlay calibrate clear
+
+# APC64 hardware ownership & control (colors accept 0..127, named colors, or #RRGGBB)
 apc64-overlay claim
 apc64-overlay release
-apc64-overlay mode step-seq   # session|overview|note|chord|drum|step-seq|project|custom
+apc64-overlay mode step-seq          # session|overview|note|chord|drum|step-seq|project|custom
 apc64-overlay oled 0 "STEP SEQ"
-apc64-overlay oled-color 13
-apc64-overlay led pad:3,6 13 6
+apc64-overlay oled-color cyan
+apc64-overlay led pad:-3,4 green 6
+apc64-overlay led pad:3,6 "#ff5400" 6
 apc64-overlay led-clear
-apc64-overlay strip-led 1 1 21 8192
+apc64-overlay strip-led 1 1 "#00ff00" 8192
 
-# SysEx device queries & raw access
-apc64-overlay identity        # firmware version & serial
-apc64-overlay global          # Global Settings (0x17)
-apc64-overlay project 0       # live edit buffer (0) or saved slots 1..24 (0x13)
+# Guarded SysEx queries, backups & field-level edits (backup -> write -> read-back verify -> auto-rollback)
+apc64-overlay identity               # firmware version & serial
+apc64-overlay global                 # Global Settings (0x17)
+apc64-overlay global-set led-level=75 sync=usb sync-out-usb=on
+apc64-overlay project 0              # live edit buffer (0) or saved slots 1..24 (0x13)
+apc64-overlay project-pad 0 pad:-1,1 --note C4 --color "#ff0000" --aftertouch on --channel 1
+apc64-overlay project-strip 0 1 --cc 74 --bipolar on --color cyan
+apc64-overlay backup                 # save Global + slot 0 binary backups under Application Support
+apc64-overlay backup --all           # save Global + all slots 0..24
 apc64-overlay write-global <56 raw hex bytes>
 apc64-overlay write-project <0..24> <880 raw hex bytes>
 apc64-overlay raw-midi <1..3 hex bytes>
 apc64-overlay raw-sysex <F0 ... F7 hex bytes>
 ```
 
-Invalid control IDs and malformed commands return explicit `error:` responses. `state` (and `status`) returns connected ports, ownership mode (`daw-host`, `passive`, `offline`), live pad mode, firmware/serial identity, held controls, live touch-strip positions, OLED text cache, active HUD target, and recent decoded events. Control IDs cover all 128 hardware controls (`pad:1,1`–`pad:8,8` with negative indices `-1` to `-8` supported from the bottom or right, e.g. `pad:-3,4` resolves to `pad:6,4`, `session`, `note`, `chord`, `step-seq`, `project`, `custom`, `play`, `stop`, `record`, `scene:1`–`scene:8`, `strip:left:1`–`4`, `strip:right:1`–`4`, `track:1`–`8`, `track-control:1`–`8`, left-column function/mode buttons, `left`/`right`/`up`/`down`, `oled`, `encoder`, and `none`).
+Invalid control IDs and malformed commands return explicit `error:` responses. `state` (and `status`) returns connected ports, ownership mode (`daw-host`, `passive`, `offline`), live pad mode, firmware/serial identity, held controls, live held MIDI notes with recognized chord (`currentChord`) and recent chord trail (`chordTrail`), Note-view calibration status, live touch-strip positions, OLED text cache, active HUD target, and recent decoded events. Control IDs cover all 128 hardware controls (`pad:1,1`–`pad:8,8` with negative indices `-1` to `-8` supported from the bottom or right, e.g. `pad:-3,4` resolves to `pad:6,4`, `session`, `note`, `chord`, `step-seq`, `project`, `custom`, `play`, `stop`, `record`, `scene:1`–`scene:8`, `strip:left:1`–`4`, `strip:right:1`–`4`, `track:1`–`8`, `track-control:1`–`8`, left-column function/mode buttons, `left`/`right`/`up`/`down`, `oled`, `encoder`, and `none`).
 
 ## Hardware capabilities & limits
 
-- **Full DAW-port telemetry & output (firmware 1.2.1.6):** In DAW host mode, the proxy receives live pad-mode reports (`0x19`), physical button/transport/track/scene/shift/encoder presses, 14-bit touch-strip positions, and played notes/velocity/poly-aftertouch across all 4 USB MIDI ports (`DAW`, `Notes`, `MIDI`, `Custom`). It can drive Session/button/strip LEDs, OLED text/backlight, programmatic mode switches, Global Settings (`0x17`/`0x18`), and Project slots 0–24 (`0x13`/`0x14`).
-- **openDAW compatibility:** In Note, Chord, Step Seq, and Custom modes, pad notes, velocities, aftertouch, and custom CCs continue flowing to `APC64 Notes` / `APC64 Custom` for openDAW while the proxy retains DAW-port telemetry and control.
+- **Full DAW-port telemetry & output (firmware 1.2.1.6):** In DAW host mode, the proxy receives live pad-mode reports (`0x19`), physical button/transport/track/scene/shift/encoder presses, 14-bit touch-strip positions, and played notes/velocity/poly-aftertouch across all 4 USB MIDI ports (`DAW`, `Notes`, `MIDI`, `Custom`). It can drive Session/button/strip LEDs with the exact 128-entry APC64/Ableton RGB palette (by index, name, or nearest `#RRGGBB`), OLED text/backlight, programmatic mode switches, Global Settings (`0x17`/`0x18`), and Project slots 0–24 (`0x13`/`0x14`).
+- **Guarded SysEx persistence:** High-level `global-set`, `project-pad`, and `project-strip` commands read the live block first, persist a timestamped raw backup under `~/Library/Application Support/APC64Overlay/backups/`, patch only the requested fields while preserving unknown/reserved bytes, verify the read-back byte-for-byte, and automatically restore the original block on mismatch or timeout.
+- **openDAW compatibility & Note-view calibration:** In Note, Chord, Step Seq, and Custom modes, pad notes, velocities, aftertouch, and custom CCs continue flowing to `APC64 Notes` / `APC64 Custom` for openDAW while the proxy retains DAW-port telemetry and control. Running `calibrate start` (two corner taps) maps incoming `Notes`-port MIDI back onto physical pads on the HUD alongside live chord detection.
 - **Firmware limits:** Step Sequencer patterns/saved steps, Note/Chord scale/root/octave settings, and device-owned pad LEDs outside Session view are not exposed over any documented MIDI or SysEx block on the APC64.
 
 ## References

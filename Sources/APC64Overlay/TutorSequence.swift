@@ -220,22 +220,8 @@ enum ExpectedColorPalette {
         return Color(red: r, green: g, blue: b)
     }
 
-    /// Approximate Ableton/APC64 128-color palette lookup for LED feedback on the HUD.
+    /// Verified 128-color Ableton/APC64 palette lookup for LED feedback on the HUD.
     static func paletteColor(_ index: UInt8) -> Color {
-        switch index {
-        case 0: return Color(white: 0.30)
-        case 1...3: return Color(white: 0.90)
-        case 4...7: return Color(red: 1.0, green: 0.25, blue: 0.25) // red
-        case 8...11: return Color(red: 1.0, green: 0.56, blue: 0.14) // orange
-        case 12...15: return Color(red: 1.0, green: 0.86, blue: 0.14) // yellow
-        case 16...27: return Color(red: 0.22, green: 0.90, blue: 0.45) // green
-        case 28...39: return Color(red: 0.16, green: 0.86, blue: 0.98) // cyan/teal
-        case 40...47: return Color(red: 0.26, green: 0.56, blue: 1.0) // blue
-        case 48...55: return Color(red: 0.72, green: 0.42, blue: 1.0) // purple
-        case 56...63: return Color(red: 1.0, green: 0.34, blue: 0.72) // pink/magenta
-        default:
-            let hue = Double(index % 64) / 64.0
-            return Color(hue: hue, saturation: 0.85, brightness: 0.95)
-        }
+        APC64Palette.swiftUIColor(for: index)
     }
 }

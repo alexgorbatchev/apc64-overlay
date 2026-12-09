@@ -120,6 +120,11 @@ enum ControlID {
     }
 }
 
+struct KeyValuePair: Equatable {
+    let key: String
+    let value: String
+}
+
 enum Command: Equatable {
     case highlight(String, String?)
     case show(SequenceStep)
@@ -135,7 +140,11 @@ enum Command: Equatable {
     case state
     case status
     case events(sinceSeq: Int?)
+    case watch(sinceSeq: Int?, count: Int?)
     case activity
+    case calibrateStart
+    case calibrateSet(bottomLeft: UInt8, topRight: UInt8)
+    case calibrateClear
     case claim
     case release
     case mode(APC64PadMode)
@@ -146,7 +155,11 @@ enum Command: Equatable {
     case stripLED(strip: Int, mode: UInt8, color: UInt8?, value: UInt16?)
     case identity
     case globalSettings
+    case globalSet([KeyValuePair])
     case project(slot: UInt8)
+    case projectPad(slot: UInt8, padID: String, patch: ProjectPadPatch)
+    case projectStrip(slot: UInt8, strip: Int, patch: ProjectStripPatch)
+    case backup(allSlots: Bool)
     case writeGlobalHex([UInt8])
     case writeProjectHex(slot: UInt8, rawBytes: [UInt8])
     case rawMIDI([UInt8], portHint: String?)
@@ -212,6 +225,45 @@ enum Command: Equatable {
                 return .failure(CmdError("usage: events [since-seq]"))
             }
             return .success(.events(sinceSeq: seq))
+        case "watch":
+            var sinceSeq: Int?
+            var count: Int?
+            var i = 0
+            while i < args.count {
+                switch args[i] {
+                case "--from":
+                    guard i + 1 < args.count, let v = Int(args[i + 1]), v >= 0 else {
+                        return .failure(CmdError("usage: watch [--from <seq>] [--count <N>]"))
+                    }
+                    sinceSeq = v; i += 2
+                case "--count":
+                    guard i + 1 < args.count, let v = Int(args[i + 1]), v >= 1 else {
+                        return .failure(CmdError("usage: watch [--from <seq>] [--count <N>]"))
+                    }
+                    count = v; i += 2
+                default:
+                    return .failure(CmdError("unknown option: \(args[i])"))
+                }
+            }
+            return .success(.watch(sinceSeq: sinceSeq, count: count))
+        case "calibrate":
+            guard let sub = args.first else {
+                return .failure(CmdError("usage: calibrate <start|set <bottom-left-note> <top-right-note>|clear>"))
+            }
+            switch sub {
+            case "start": return .success(.calibrateStart)
+            case "clear": return .success(.calibrateClear)
+            case "set":
+                guard args.count == 3,
+                      let bl = ChordRecognizer.parseNoteNumber(args[1]),
+                      let tr = ChordRecognizer.parseNoteNumber(args[2]),
+                      tr > bl else {
+                    return .failure(CmdError("usage: calibrate set <bottom-left-note> <top-right-note>"))
+                }
+                return .success(.calibrateSet(bottomLeft: bl, topRight: tr))
+            default:
+                return .failure(CmdError("usage: calibrate <start|set <bl> <tr>|clear>"))
+            }
         case "activity":
             return .success(.activity)
         case "claim":
@@ -230,13 +282,13 @@ enum Command: Equatable {
             let text = args.count > 1 ? args.dropFirst().joined(separator: " ") : ""
             return .success(.oled(row: row, text: text))
         case "oled-color":
-            guard args.count == 1, let color = UInt8(args[0]), color <= 127 else {
-                return .failure(CmdError("usage: oled-color <0..127>"))
+            guard args.count == 1, let color = APC64Palette.parseIndex(args[0]) else {
+                return .failure(CmdError("usage: oled-color <0..127|name|#RRGGBB>"))
             }
             return .success(.oledColor(color))
         case "led":
-            guard args.count >= 2, args.count <= 3, let color = UInt8(args[1]), color <= 127 else {
-                return .failure(CmdError("usage: led <control-id> <color 0..127> [behavior 0..15]"))
+            guard args.count >= 2, args.count <= 3, let color = APC64Palette.parseIndex(args[1]) else {
+                return .failure(CmdError("usage: led <control-id> <0..127|name|#RRGGBB> [behavior 0..15]"))
             }
             let behavior: UInt8
             if args.count == 3 {
@@ -254,12 +306,12 @@ enum Command: Equatable {
             guard args.count >= 2, args.count <= 4,
                   let strip = Int(args[0]), (1...8).contains(strip),
                   let mode = UInt8(args[1]), mode <= 4 else {
-                return .failure(CmdError("usage: strip-led <1..8> <mode 0..4> [color 0..127] [value 0..16383]"))
+                return .failure(CmdError("usage: strip-led <1..8> <mode 0..4> [color] [value 0..16383]"))
             }
             var color: UInt8?
             var value: UInt16?
             if args.count >= 3 {
-                guard let c = UInt8(args[2]), c <= 127 else { return .failure(CmdError("color must be 0..127")) }
+                guard let c = APC64Palette.parseIndex(args[2]) else { return .failure(CmdError("invalid color: \(args[2])")) }
                 color = c
             }
             if args.count == 4 {
@@ -271,11 +323,47 @@ enum Command: Equatable {
             return .success(.identity)
         case "global":
             return .success(.globalSettings)
+        case "global-set":
+            guard !args.isEmpty else {
+                return .failure(CmdError("usage: global-set <key=value> ... (e.g. led-level=100 sync=usb)"))
+            }
+            var pairs: [KeyValuePair] = []
+            for item in args {
+                let kv = item.split(separator: "=", maxSplits: 1).map(String.init)
+                guard kv.count == 2, !kv[0].isEmpty, !kv[1].isEmpty else {
+                    return .failure(CmdError("expected key=value pair, got: \(item)"))
+                }
+                pairs.append(KeyValuePair(key: kv[0], value: kv[1]))
+            }
+            return .success(.globalSet(pairs))
         case "project":
             guard args.count == 1, let slot = UInt8(args[0]), slot <= 24 else {
                 return .failure(CmdError("usage: project <0..24>"))
             }
             return .success(.project(slot: slot))
+        case "project-pad":
+            guard args.count >= 3,
+                  let slot = UInt8(args[0]), slot <= 24,
+                  let padID = ControlID.normalizePad(args[1]) else {
+                return .failure(CmdError("usage: project-pad <0..24> <pad:r,c> [--note <C4|60>] [--channel <1..16>] [--aftertouch <on|off>] [--color <c>] [--pressed-color <c>] [--outputs <0..7>]"))
+            }
+            switch ProjectPadPatch.parseFlags(Array(args.dropFirst(2))) {
+            case .success(let patch): return .success(.projectPad(slot: slot, padID: padID, patch: patch))
+            case .failure(let err): return .failure(err)
+            }
+        case "project-strip":
+            guard args.count >= 3,
+                  let slot = UInt8(args[0]), slot <= 24,
+                  let strip = Int(args[1]), (1...8).contains(strip) else {
+                return .failure(CmdError("usage: project-strip <0..24> <1..8> [--cc <0..127>] [--lsb <0..127>] [--channel <1..16>] [--resolution <7|14>] [--color <c>] [--indicator-color <c>] [--bipolar <on|off>]"))
+            }
+            switch ProjectStripPatch.parseFlags(Array(args.dropFirst(2))) {
+            case .success(let patch): return .success(.projectStrip(slot: slot, strip: strip, patch: patch))
+            case .failure(let err): return .failure(err)
+            }
+        case "backup":
+            let allSlots = args.contains("--all")
+            return .success(.backup(allSlots: allSlots))
         case "write-global":
             guard let bytes = APC64Protocol.parseHex(rest), bytes.count == 56 else {
                 return .failure(CmdError("usage: write-global <56 raw hex bytes>"))
@@ -438,6 +526,12 @@ final class OverlayModel: ObservableObject {
     @Published private(set) var globalSettings: APC64GlobalSettings?
     @Published private(set) var cachedProjects: [UInt8: APC64Project] = [:]
     @Published private(set) var heldControls: Set<String> = []
+    @Published private(set) var heldNotes: Set<UInt8> = []
+    @Published private(set) var currentChord: ChordMatch?
+    @Published private(set) var chordTrail: [String] = []
+    @Published private(set) var noteCalibration: NoteCalibration?
+    @Published private(set) var calibrationPhase: CalibrationPhase = .idle
+    @Published private(set) var calibratedHeldPads: Set<String> = []
     @Published private(set) var stripValues: [Int: Double] = [:]
     @Published private(set) var stripLEDModes: [Int: UInt8] = [:]
     @Published private(set) var stripLEDColors: [Int: UInt8] = [:]
@@ -445,6 +539,10 @@ final class OverlayModel: ObservableObject {
     @Published private(set) var inputPorts: [String] = []
     @Published private(set) var outputPorts: [String] = []
     @Published private(set) var events: [APC64Event] = []
+
+    var allHeldControlsForHUD: Set<String> {
+        heldControls.union(calibratedHeldPads)
+    }
 
     var activeHoldControls: [String] {
         sequence?.currentStep?.hold ?? []
@@ -475,19 +573,26 @@ final class OverlayModel: ObservableObject {
     var dawModeActive: Bool { ownership == .activeDAW }
 
     let runtimeDirectory: URL
+    let backupsDirectory: URL
     private let autoClaimDAW: Bool
     private var server: SocketServer?
     private var midi: MIDIObserver?
     var transport: APC64Transport?
+    var sysexTimeoutSeconds: Double = 1.5
 
     private var nextSeq = 1
+    private var streamSubscribers: [SocketStreamClient] = []
     private var identityWaiters: [CheckedContinuation<APC64Identity?, Never>] = []
     private var globalWaiters: [CheckedContinuation<APC64GlobalSettings?, Never>] = []
     private var projectWaiters: [UInt8: [CheckedContinuation<APC64Project?, Never>]] = [:]
 
-    init(startServices: Bool = true, autoClaimDAW: Bool = true) {
-        self.runtimeDirectory = RuntimePaths.directory()
+    init(startServices: Bool = true, autoClaimDAW: Bool = true, runtimeDirectory: URL? = nil, backupsDirectory: URL? = nil) {
+        self.runtimeDirectory = runtimeDirectory ?? RuntimePaths.directory()
+        self.backupsDirectory = backupsDirectory ?? RuntimePaths.backupsDirectory()
         self.autoClaimDAW = autoClaimDAW
+        if startServices {
+            loadSavedCalibration()
+        }
         guard startServices else { return }
 
         let observer = MIDIObserver(
@@ -506,9 +611,9 @@ final class OverlayModel: ObservableObject {
         transport = observer
         observer.start()
 
-        server = SocketServer(path: runtimeDirectory.appendingPathComponent("control.sock")) { [weak self] line in
-            guard let self else { return .error("overlay unavailable") }
-            return await self.handleAsync(line)
+        server = SocketServer(path: self.runtimeDirectory.appendingPathComponent("control.sock")) { [weak self] line in
+            guard let self else { return .once(.error("overlay unavailable")) }
+            return await self.handleSocketLine(line)
         }
         server?.start()
     }
@@ -518,6 +623,10 @@ final class OverlayModel: ObservableObject {
     }
 
     func shutdown() {
+        for sub in streamSubscribers {
+            sub.close()
+        }
+        streamSubscribers.removeAll()
         if ownership == .activeDAW {
             _ = transport?.sendSysEx(APC64Protocol.dawModeDisable, portHint: "DAW")
             ownership = isConnected ? .passive : .offline
@@ -600,11 +709,24 @@ final class OverlayModel: ObservableObject {
 
         case .noteOn(let ch, let note, let vel):
             let noteLabel = APC64Protocol.noteName(note)
-            appendEvent(source: src, kind: "note-on", controlId: nil, channel: Int(ch), note: Int(note), controller: nil, value: Int(vel), mode: nil, message: "Note On \(noteLabel) (\(note)) ch\(ch) v\(vel)")
+            heldNotes.insert(note)
+            updateChordState()
+            let mappedPad = handleIncomingNoteOnForCalibrationAndPads(note)
+            appendEvent(source: src, kind: "note-on", controlId: mappedPad, channel: Int(ch), note: Int(note), controller: nil, value: Int(vel), mode: nil, message: "Note On \(noteLabel) (\(note)) ch\(ch) v\(vel)")
+            if let mappedPad {
+                checkSequenceObservation(triggeredControl: mappedPad, mode: nil)
+            }
 
         case .noteOff(let ch, let note, let vel):
             let noteLabel = APC64Protocol.noteName(note)
-            appendEvent(source: src, kind: "note-off", controlId: nil, channel: Int(ch), note: Int(note), controller: nil, value: Int(vel), mode: nil, message: "Note Off \(noteLabel) (\(note)) ch\(ch)")
+            heldNotes.remove(note)
+            updateChordState()
+            if let cal = noteCalibration {
+                for p in cal.pads(forNote: note) {
+                    calibratedHeldPads.remove(p)
+                }
+            }
+            appendEvent(source: src, kind: "note-off", controlId: noteCalibration?.pads(forNote: note).first, channel: Int(ch), note: Int(note), controller: nil, value: Int(vel), mode: nil, message: "Note Off \(noteLabel) (\(note)) ch\(ch)")
 
         case .polyAftertouch(let ch, let note, let pressure):
             let noteLabel = APC64Protocol.noteName(note)
@@ -686,6 +808,116 @@ final class OverlayModel: ObservableObject {
         if events.count > 200 {
             events = Array(events.prefix(200))
         }
+        broadcastStreamEvent(event)
+    }
+
+    private func encodeEventLine(_ event: APC64Event) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: event.jsonObject(), options: [.sortedKeys]),
+              let str = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return str
+    }
+
+    private func broadcastStreamEvent(_ event: APC64Event) {
+        guard !streamSubscribers.isEmpty else { return }
+        let line = encodeEventLine(event)
+        streamSubscribers.removeAll { client in
+            !client.sendLine(line)
+        }
+    }
+
+    private func updateChordState() {
+        let match = ChordRecognizer.recognize(heldNotes)
+        currentChord = match
+        if let symbol = match?.symbol, chordTrail.first != symbol {
+            chordTrail.insert(symbol, at: 0)
+            if chordTrail.count > 6 {
+                chordTrail = Array(chordTrail.prefix(6))
+            }
+        }
+    }
+
+    private func handleIncomingNoteOnForCalibrationAndPads(_ note: UInt8) -> String? {
+        switch calibrationPhase {
+        case .waitingBottomLeft:
+            calibrationPhase = .waitingTopRight(bottomLeftNote: note)
+            let step = SequenceStep(
+                index: 2,
+                instruction: "Calibration 2/2: Tap top-right pad (1,8)",
+                action: "press",
+                hold: [],
+                controls: ["pad:1,8"],
+                expectedColor: "cyan",
+                expectedOled: nil,
+                expectedText: "Bottom-left captured: \(APC64Protocol.noteName(note)) (\(note))",
+                completed: false,
+                observed: false
+            )
+            sequence = TutorSequence(title: "Note Calibration", autoAdvance: false, currentIndex: 0, steps: [step])
+            syncTargetFromSequence()
+            return "pad:8,1"
+        case .waitingTopRight(let bl):
+            if note > bl {
+                let cal = NoteCalibration(bottomLeftNote: bl, topRightNote: note)
+                noteCalibration = cal
+                saveCalibration(cal)
+                calibrationPhase = .idle
+                sequence = nil
+                target = Target()
+                appendEvent(source: "Proxy", kind: "calibration", controlId: nil, channel: nil, note: nil, controller: nil, value: nil, mode: nil, message: "Calibrated Note view (\(cal.layoutGuess))")
+                return "pad:1,8"
+            }
+            return nil
+        case .idle:
+            guard let cal = noteCalibration else { return nil }
+            let pads = cal.pads(forNote: note)
+            for p in pads {
+                calibratedHeldPads.insert(p)
+            }
+            return pads.first
+        }
+    }
+
+    private var calibrationFileURL: URL {
+        runtimeDirectory.appendingPathComponent("note-calibration.json")
+    }
+
+    private func loadSavedCalibration() {
+        guard let data = try? Data(contentsOf: calibrationFileURL),
+              let cal = try? JSONDecoder().decode(NoteCalibration.self, from: data) else {
+            return
+        }
+        noteCalibration = cal
+    }
+
+    private func saveCalibration(_ cal: NoteCalibration) {
+        if let data = try? JSONEncoder().encode(cal) {
+            try? data.write(to: calibrationFileURL)
+        }
+    }
+
+    private func clearSavedCalibration() {
+        try? FileManager.default.removeItem(at: calibrationFileURL)
+    }
+
+    func handleSocketLine(_ line: String) async -> SocketReply {
+        switch Command.parse(line) {
+        case .failure(let error):
+            return .once(.error(error.localizedDescription))
+        case .success(.watch(let sinceSeq, let maxCount)):
+            let backfill: [String]
+            if let sinceSeq {
+                backfill = events.filter { $0.seq > sinceSeq }.reversed().map { encodeEventLine($0) }
+            } else {
+                backfill = []
+            }
+            return .stream(initialLines: backfill, maxEvents: maxCount) { [weak self] client in
+                self?.streamSubscribers.append(client)
+            }
+        case .success:
+            return .once(await handleAsync(line))
+        }
     }
 
     /// Synchronous handler for commands that don't require awaiting a hardware SysEx reply.
@@ -708,8 +940,16 @@ final class OverlayModel: ObservableObject {
                 return await queryIdentity()
             case .globalSettings:
                 return await queryGlobalSettings()
+            case .globalSet(let pairs):
+                return await guardedGlobalSet(pairs)
             case .project(let slot):
                 return await queryProject(slot: slot)
+            case .projectPad(let slot, let padID, let patch):
+                return await guardedProjectPad(slot: slot, padID: padID, patch: patch)
+            case .projectStrip(let slot, let strip, let patch):
+                return await guardedProjectStrip(slot: slot, strip: strip, patch: patch)
+            case .backup(let allSlots):
+                return await runBackup(allSlots: allSlots)
             default:
                 return handleSync(command)
             }
@@ -931,9 +1171,180 @@ final class OverlayModel: ObservableObject {
             }
             return .ok
 
-        case .identity, .globalSettings, .project:
+        case .calibrateStart:
+            calibrationPhase = .waitingBottomLeft
+            calibratedHeldPads.removeAll()
+            let step = SequenceStep(
+                index: 1,
+                instruction: "Calibration 1/2: Tap bottom-left pad (8,1)",
+                action: "press",
+                hold: [],
+                controls: ["pad:8,1"],
+                expectedColor: "cyan",
+                expectedOled: nil,
+                expectedText: "Tap bottom-left, then top-right pad in Note mode",
+                completed: false,
+                observed: false
+            )
+            sequence = TutorSequence(title: "Note Calibration", autoAdvance: false, currentIndex: 0, steps: [step])
+            syncTargetFromSequence()
+            return .json(["phase": "waiting-bottom-left"])
+
+        case .calibrateSet(let bl, let tr):
+            let cal = NoteCalibration(bottomLeftNote: bl, topRightNote: tr)
+            noteCalibration = cal
+            calibrationPhase = .idle
+            saveCalibration(cal)
+            return .json(cal.jsonObject())
+
+        case .calibrateClear:
+            noteCalibration = nil
+            calibrationPhase = .idle
+            calibratedHeldPads.removeAll()
+            clearSavedCalibration()
+            return .ok
+
+        case .watch:
+            return .error("watch requires streaming socket connection")
+
+        case .identity, .globalSettings, .globalSet, .project, .projectPad, .projectStrip, .backup:
             return .error("async query required")
         }
+    }
+
+    private func writeBackupFile(label: String, bytes: [UInt8]) -> URL? {
+        try? FileManager.default.createDirectory(at: backupsDirectory, withIntermediateDirectories: true)
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let url = backupsDirectory.appendingPathComponent("\(stamp)-\(label).bin")
+        do {
+            try Data(bytes).write(to: url)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    private func readGlobalSettingsRaw() async -> APC64GlobalSettings? {
+        guard let transport, transport.sendSysEx(APC64Protocol.globalSettingsReadRequest(), portHint: "DAW") else {
+            return nil
+        }
+        return await awaitWithTimeout(seconds: sysexTimeoutSeconds) { continuation in
+            self.globalWaiters.append(continuation)
+        } onTimeout: {
+            let pending = self.globalWaiters
+            self.globalWaiters.removeAll()
+            pending.forEach { $0.resume(returning: nil) }
+        }
+    }
+
+    private func readProjectRaw(slot: UInt8) async -> APC64Project? {
+        guard let transport, transport.sendSysEx(APC64Protocol.projectReadRequest(slot: slot), portHint: "DAW") else {
+            return nil
+        }
+        return await awaitWithTimeout(seconds: sysexTimeoutSeconds) { continuation in
+            self.projectWaiters[slot, default: []].append(continuation)
+        } onTimeout: {
+            let pending = self.projectWaiters.removeValue(forKey: slot) ?? []
+            pending.forEach { $0.resume(returning: nil) }
+        }
+    }
+
+    private func guardedGlobalSet(_ pairs: [KeyValuePair]) async -> Response {
+        guard let transport else { return .error("no APC64 DAW destination connected") }
+        guard let original = await readGlobalSettingsRaw() else {
+            return .error("failed to read current global settings before write")
+        }
+        var updated = original
+        for pair in pairs {
+            if case .failure(let err) = updated.applySetting(key: pair.key, value: pair.value) {
+                return .error(err.localizedDescription)
+            }
+        }
+        guard let backupURL = writeBackupFile(label: "global", bytes: original.rawBytes) else {
+            return .error("failed to write global settings backup before write")
+        }
+
+        guard transport.sendSysEx(APC64Protocol.encodeGlobalSettings(updated), portHint: "DAW") else {
+            return .error("failed to send global settings SysEx")
+        }
+        guard let readBack = await readGlobalSettingsRaw() else {
+            _ = transport.sendSysEx(APC64Protocol.encodeGlobalSettings(original), portHint: "DAW")
+            return .error("read-back timed out; rolled back global settings from \(backupURL.path)")
+        }
+        guard readBack.rawBytes == updated.rawBytes else {
+            _ = transport.sendSysEx(APC64Protocol.encodeGlobalSettings(original), portHint: "DAW")
+            return .error("read-back verification mismatch; rolled back global settings from \(backupURL.path)")
+        }
+
+        globalSettings = readBack
+        var obj = readBack.jsonObject()
+        obj["backupPath"] = backupURL.path
+        obj["verified"] = true
+        return .json(obj)
+    }
+
+    private func guardedProjectPad(slot: UInt8, padID: String, patch: ProjectPadPatch) async -> Response {
+        guard let mapped = APC64Protocol.controlIDToDAWNote(padID), mapped.note < 64 else {
+            return .error("invalid pad ID: \(padID)")
+        }
+        return await guardedProjectMutation(slot: slot) { project in
+            project.patchPad(hardwareIndex: Int(mapped.note), patch: patch)
+        }
+    }
+
+    private func guardedProjectStrip(slot: UInt8, strip: Int, patch: ProjectStripPatch) async -> Response {
+        await guardedProjectMutation(slot: slot) { project in
+            project.patchStrip(stripNumber: strip, patch: patch)
+        }
+    }
+
+    private func guardedProjectMutation(slot: UInt8, mutate: (inout APC64Project) -> Void) async -> Response {
+        guard let transport else { return .error("no APC64 DAW destination connected") }
+        guard let original = await readProjectRaw(slot: slot) else {
+            return .error("failed to read project slot \(slot) before write")
+        }
+        guard let backupURL = writeBackupFile(label: "project-slot-\(slot)", bytes: original.rawBytes) else {
+            return .error("failed to write project slot \(slot) backup before write")
+        }
+
+        var updated = original
+        mutate(&updated)
+
+        guard transport.sendSysEx(APC64Protocol.encodeProject(updated), portHint: "DAW") else {
+            return .error("failed to send project slot \(slot) SysEx")
+        }
+        guard let readBack = await readProjectRaw(slot: slot) else {
+            _ = transport.sendSysEx(APC64Protocol.encodeProject(original), portHint: "DAW")
+            return .error("read-back timed out; rolled back project slot \(slot) from \(backupURL.path)")
+        }
+        guard readBack.rawBytes == updated.rawBytes else {
+            _ = transport.sendSysEx(APC64Protocol.encodeProject(original), portHint: "DAW")
+            return .error("read-back verification mismatch; rolled back project slot \(slot) from \(backupURL.path)")
+        }
+
+        cachedProjects[slot] = readBack
+        var obj = readBack.jsonObject()
+        obj["backupPath"] = backupURL.path
+        obj["verified"] = true
+        return .json(obj)
+    }
+
+    private func runBackup(allSlots: Bool) async -> Response {
+        var saved: [String: String] = [:]
+        if let gs = await readGlobalSettingsRaw(), let url = writeBackupFile(label: "global", bytes: gs.rawBytes) {
+            saved["global"] = url.path
+        }
+        let slots: [UInt8] = allSlots ? Array(0...24) : [0]
+        for slot in slots {
+            if let proj = await readProjectRaw(slot: slot),
+               let url = writeBackupFile(label: "project-slot-\(slot)", bytes: proj.rawBytes) {
+                saved["slot:\(slot)"] = url.path
+            }
+        }
+        guard !saved.isEmpty else {
+            return .error("backup failed: no replies from APC64")
+        }
+        return .json(["backups": saved, "count": saved.count])
     }
 
     private func queryIdentity() async -> Response {
@@ -1070,7 +1481,9 @@ final class OverlayModel: ObservableObject {
             "dawModeActive": dawModeActive,
             "currentMode": deviceMode?.cliName ?? "unknown",
             "shiftHeld": heldControls.contains("shift"),
-            "heldControls": Array(heldControls).sorted(),
+            "heldControls": Array(allHeldControlsForHUD).sorted(),
+            "heldNotes": heldNotes.map(Int.init).sorted(),
+            "chordTrail": chordTrail,
             "stripValues": stripDict,
             "oledLines": oledDict,
             "target": ["id": target.id, "instruction": target.instruction],
@@ -1081,6 +1494,12 @@ final class OverlayModel: ObservableObject {
             "latestSeq": nextSeq - 1,
             "recentEvents": Array(events.prefix(20)).map { $0.jsonObject() },
         ]
+        if let currentChord {
+            obj["currentChord"] = currentChord.jsonObject()
+        }
+        if let noteCalibration {
+            obj["noteCalibration"] = noteCalibration.jsonObject()
+        }
         if let sequence {
             obj["sequence"] = sequence.jsonObject()
         }
@@ -1226,6 +1645,20 @@ struct CLI {
             sent += written
         }
 
+        let isStreaming = arguments.first == "watch"
+        if isStreaming {
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let count = read(fd, &chunk, chunk.count)
+                if count <= 0 { break }
+                let str = String(decoding: chunk[..<count], as: UTF8.self)
+                fputs(str, stdout)
+                fflush(stdout)
+            }
+            close(fd)
+            return
+        }
+
         var responseBytes: [UInt8] = []
         var chunk = [UInt8](repeating: 0, count: 4096)
         while true {
@@ -1258,24 +1691,28 @@ struct CLI {
           highlight <control-id> [instruction]   Quick single-control highlight
           clear                                  Clear active highlight or sequence
           target                                 Read active HUD target JSON
-          state | status                         Read full proxy, sequence & device state JSON
+          state | status                         Read full proxy, chord, calibration & device state JSON
           events [since-seq]                     Read structured decoded events since seq
-          activity                               Read recent decoded events JSON
+          watch [--from <seq>] [--count <N>]     Stream live events as newline-delimited JSON
+          calibrate <start|set <bl> <tr>|clear>  Calibrate Note-view pad positions for HUD display
 
         APC64 Proxy & Hardware Control:
-          claim                                  Enable APC64 DAW host mode
-          release                                Disable DAW host mode (passive observe)
+          claim | release                        Enable or disable APC64 DAW host mode
           mode <session|overview|note|chord|drum|step-seq|project|custom>
           oled <0|1> <text>                      Write text (<=14 ASCII) to hardware OLED
-          oled-color <0..127>                    Set OLED backlight palette index
-          led <control-id> <color> [behavior]    Set physical pad/button LED
+          oled-color <0..127|name|#RRGGBB>       Set OLED backlight color
+          led <ctrl> <0..127|name|#hex> [0..15]  Set physical pad/button LED
           led-clear                              Clear host-drawn LEDs
-          strip-led <1..8> <mode> [color] [val]  Set touch strip LED mode/color/value
+          strip-led <1..8> <0..4> [color] [val]  Set touch strip LED mode/color/value
           identity                               Query firmware version & serial via SysEx
           global                                 Read Global Settings via SysEx (0x17)
+          global-set <key=value> ...             Guarded write (backup + read-back verify + rollback)
           project <0..24>                        Read Project slot via SysEx (0x13)
-          write-global <56 hex bytes>            Write Global Settings via SysEx (0x18)
-          write-project <0..24> <880 hex bytes>  Write Project slot via SysEx (0x14)
+          project-pad <0..24> <pad> [flags...]   Guarded pad patch (backup + verify + rollback)
+          project-strip <0..24> <1..8> [flags]   Guarded strip patch (backup + verify + rollback)
+          backup [--all]                         Save Global + Slot 0 (or all 0..24) backups
+          write-global <56 hex bytes>            Raw Global Settings write (0x18)
+          write-project <0..24> <880 hex bytes>  Raw Project slot write (0x14)
           raw-midi <1..3 hex bytes>              Send raw MIDI channel message
           raw-sysex <F0 ... F7 hex bytes>        Send raw SysEx message
         """)

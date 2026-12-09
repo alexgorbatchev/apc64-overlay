@@ -127,6 +127,67 @@ struct APC64GlobalSettings: Codable, Equatable {
             "rawHex": APC64Protocol.hexString(rawBytes),
         ]
     }
+
+    mutating func applySetting(key: String, value: String) -> Result<Void, Error> {
+        guard rawBytes.count == 56 else {
+            return .failure(CmdError("global settings block must be 56 bytes"))
+        }
+        let k = key.lowercased()
+        let v = value.lowercased()
+        switch k {
+        case "device-mode", "devicemode", "mode":
+            if v == "ableton" || v == "ableton-live" || v == "0" { deviceMode = 0 }
+            else if v == "standalone" || v == "1" { deviceMode = 1 }
+            else { return .failure(CmdError("device-mode must be ableton|standalone")) }
+        case "sync", "standalone-sync":
+            if v == "internal" || v == "int" || v == "0" { standaloneSync = 0 }
+            else if v == "usb" || v == "1" { standaloneSync = 1 }
+            else if v == "din" || v == "midi" || v == "2" { standaloneSync = 2 }
+            else { return .failure(CmdError("sync must be internal|usb|din")) }
+        case "sync-out-usb":
+            guard let flag = Self.parseBool(v) else { return .failure(CmdError("sync-out-usb must be on|off|0|1")) }
+            syncOutMask = flag ? (syncOutMask | 0x01) : (syncOutMask & ~0x01)
+        case "sync-out-midi":
+            guard let flag = Self.parseBool(v) else { return .failure(CmdError("sync-out-midi must be on|off|0|1")) }
+            syncOutMask = flag ? (syncOutMask | 0x02) : (syncOutMask & ~0x02)
+        case "led-level", "led", "brightness":
+            switch v {
+            case "0", "25", "25%": ledLevel = 0
+            case "1", "50", "50%": ledLevel = 1
+            case "2", "75", "75%": ledLevel = 2
+            case "3", "100", "100%": ledLevel = 3
+            default: return .failure(CmdError("led-level must be 25|50|75|100 or 0..3"))
+            }
+        default:
+            if k.hasPrefix("drum:"), let idx = Int(k.dropFirst(5)), (1...16).contains(idx) {
+                guard let note = ChordRecognizer.parseNoteNumber(value) else {
+                    return .failure(CmdError("invalid MIDI note for \(key): \(value)"))
+                }
+                rawBytes[39 + idx - 1] = note
+            } else if k.hasPrefix("cv-source:"), let idx = Int(k.dropFirst(10)), (1...8).contains(idx) {
+                guard let src = UInt8(value), src <= 31 else {
+                    return .failure(CmdError("invalid cv-source for \(key): \(value)"))
+                }
+                rawBytes[23 + idx - 1] = src
+            } else if k.hasPrefix("cv-channel:"), let idx = Int(k.dropFirst(11)), (1...8).contains(idx) {
+                guard let ch = UInt8(value), (1...16).contains(ch) else {
+                    return .failure(CmdError("cv-channel must be 1..16"))
+                }
+                rawBytes[31 + idx - 1] = ch
+            } else {
+                return .failure(CmdError("unknown global setting key: \(key)"))
+            }
+        }
+        return .success(())
+    }
+
+    private static func parseBool(_ value: String) -> Bool? {
+        switch value {
+        case "1", "true", "on", "yes": return true
+        case "0", "false", "off", "no": return false
+        default: return nil
+        }
+    }
 }
 
 struct APC64ProjectPad: Equatable {
@@ -241,6 +302,153 @@ struct APC64Project: Equatable {
             "strips": strips.map { $0.jsonObject() },
             "rawHex": APC64Protocol.hexString(rawBytes),
         ]
+    }
+
+    /// Patches only the requested fields on a single pad record (0..63), preserving unknown byte b11 and all other controls.
+    mutating func patchPad(hardwareIndex: Int, patch: ProjectPadPatch) {
+        guard (0..<64).contains(hardwareIndex), rawBytes.count >= 880 else { return }
+        let o = hardwareIndex * 12
+        if let note = patch.midiNote {
+            rawBytes[o] = note % 12
+            rawBytes[o + 3] = note / 12
+        }
+        if let aftertouch = patch.polyAftertouch {
+            rawBytes[o + 1] = aftertouch ? 1 : 0
+        }
+        if let channel = patch.channel {
+            rawBytes[o + 2] = channel
+        }
+        if let rgb = patch.restRGB, rgb.count == 3 {
+            rawBytes[o + 4] = rgb[0]
+            rawBytes[o + 5] = rgb[1]
+            rawBytes[o + 6] = rgb[2]
+        }
+        if let rgb = patch.pressedRGB, rgb.count == 3 {
+            rawBytes[o + 7] = rgb[0]
+            rawBytes[o + 8] = rgb[1]
+            rawBytes[o + 9] = rgb[2]
+        }
+        if let outputs = patch.outputMask {
+            rawBytes[o + 10] = outputs
+        }
+    }
+
+    /// Patches only the requested fields on a single touch strip record (1..8), preserving reserved bytes b3 and b5.
+    mutating func patchStrip(stripNumber: Int, patch: ProjectStripPatch) {
+        let idx = stripNumber - 1
+        guard (0..<8).contains(idx), rawBytes.count >= 880 else { return }
+        let o = 64 * 12 + idx * 14
+        if let res = patch.resolution { rawBytes[o] = res }
+        if let cc = patch.ccMSB { rawBytes[o + 1] = cc }
+        if let lsb = patch.ccLSB { rawBytes[o + 2] = lsb }
+        if let ch = patch.channel { rawBytes[o + 4] = ch }
+        if let rgb = patch.barRGB, rgb.count == 3 {
+            rawBytes[o + 6] = rgb[0]; rawBytes[o + 7] = rgb[1]; rawBytes[o + 8] = rgb[2]
+        }
+        if let rgb = patch.indicatorRGB, rgb.count == 3 {
+            rawBytes[o + 9] = rgb[0]; rawBytes[o + 10] = rgb[1]; rawBytes[o + 11] = rgb[2]
+        }
+        if let outputs = patch.outputMask { rawBytes[o + 12] = outputs }
+        if let bipolar = patch.bipolar { rawBytes[o + 13] = bipolar ? 1 : 0 }
+    }
+}
+
+struct ProjectPadPatch: Equatable {
+    var midiNote: UInt8?
+    var polyAftertouch: Bool?
+    var channel: UInt8?
+    var restRGB: [UInt8]?
+    var pressedRGB: [UInt8]?
+    var outputMask: UInt8?
+
+    static func parseFlags(_ args: [String]) -> Result<ProjectPadPatch, Error> {
+        var patch = ProjectPadPatch()
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            guard i + 1 < args.count else { return .failure(CmdError("missing value for \(arg)")) }
+            let val = args[i + 1]
+            switch arg {
+            case "--note":
+                guard let n = ChordRecognizer.parseNoteNumber(val) else { return .failure(CmdError("invalid --note: \(val)")) }
+                patch.midiNote = n
+            case "--channel":
+                guard let ch = UInt8(val), (1...16).contains(ch) else { return .failure(CmdError("--channel must be 1..16")) }
+                patch.channel = ch
+            case "--aftertouch":
+                let lower = val.lowercased()
+                if ["1", "on", "true", "yes"].contains(lower) { patch.polyAftertouch = true }
+                else if ["0", "off", "false", "no"].contains(lower) { patch.polyAftertouch = false }
+                else { return .failure(CmdError("--aftertouch must be on|off")) }
+            case "--rest-color", "--color":
+                guard let rgb = APC64Palette.parseRGBBytes(val) else { return .failure(CmdError("invalid color: \(val)")) }
+                patch.restRGB = rgb
+            case "--pressed-color":
+                guard let rgb = APC64Palette.parseRGBBytes(val) else { return .failure(CmdError("invalid color: \(val)")) }
+                patch.pressedRGB = rgb
+            case "--outputs":
+                guard let m = UInt8(val), m <= 7 else { return .failure(CmdError("--outputs must be 0..7")) }
+                patch.outputMask = m
+            default:
+                return .failure(CmdError("unknown option: \(arg)"))
+            }
+            i += 2
+        }
+        return .success(patch)
+    }
+}
+
+struct ProjectStripPatch: Equatable {
+    var resolution: UInt8?
+    var ccMSB: UInt8?
+    var ccLSB: UInt8?
+    var channel: UInt8?
+    var barRGB: [UInt8]?
+    var indicatorRGB: [UInt8]?
+    var outputMask: UInt8?
+    var bipolar: Bool?
+
+    static func parseFlags(_ args: [String]) -> Result<ProjectStripPatch, Error> {
+        var patch = ProjectStripPatch()
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            guard i + 1 < args.count else { return .failure(CmdError("missing value for \(arg)")) }
+            let val = args[i + 1]
+            switch arg {
+            case "--resolution":
+                if val == "7" || val == "7-bit" || val == "1" { patch.resolution = 1 }
+                else if val == "14" || val == "14-bit" || val == "2" { patch.resolution = 2 }
+                else { return .failure(CmdError("--resolution must be 7|14")) }
+            case "--cc":
+                guard let c = UInt8(val), c <= 127 else { return .failure(CmdError("--cc must be 0..127")) }
+                patch.ccMSB = c
+            case "--lsb":
+                guard let c = UInt8(val), c <= 127 else { return .failure(CmdError("--lsb must be 0..127")) }
+                patch.ccLSB = c
+            case "--channel":
+                guard let ch = UInt8(val), (1...16).contains(ch) else { return .failure(CmdError("--channel must be 1..16")) }
+                patch.channel = ch
+            case "--bar-color", "--color":
+                guard let rgb = APC64Palette.parseRGBBytes(val) else { return .failure(CmdError("invalid color: \(val)")) }
+                patch.barRGB = rgb
+            case "--indicator-color":
+                guard let rgb = APC64Palette.parseRGBBytes(val) else { return .failure(CmdError("invalid color: \(val)")) }
+                patch.indicatorRGB = rgb
+            case "--outputs":
+                guard let m = UInt8(val), m <= 7 else { return .failure(CmdError("--outputs must be 0..7")) }
+                patch.outputMask = m
+            case "--bipolar":
+                let lower = val.lowercased()
+                if ["1", "on", "true", "yes"].contains(lower) { patch.bipolar = true }
+                else if ["0", "off", "false", "no"].contains(lower) { patch.bipolar = false }
+                else { return .failure(CmdError("--bipolar must be on|off")) }
+            default:
+                return .failure(CmdError("unknown option: \(arg)"))
+            }
+            i += 2
+        }
+        return .success(patch)
     }
 }
 

@@ -321,6 +321,247 @@ final class APC64OverlayTests: XCTestCase {
     }
 
     @MainActor
+    func testExact128ColorPaletteAndNamedHexLEDCommands() {
+        XCTAssertEqual(APC64Palette.rgbHexTable.count, 128)
+        XCTAssertEqual(APC64Palette.parseIndex("off"), 0)
+        XCTAssertEqual(APC64Palette.parseIndex("white"), 3)
+        XCTAssertEqual(APC64Palette.parseIndex("red"), 5)
+        XCTAssertEqual(APC64Palette.parseIndex("green"), 21)
+        XCTAssertEqual(APC64Palette.parseIndex("cyan"), 37)
+        XCTAssertEqual(APC64Palette.parseIndex("blue"), 45)
+        XCTAssertEqual(APC64Palette.parseIndex("magenta"), 53)
+        XCTAssertEqual(APC64Palette.parseIndex("127"), 127)
+        XCTAssertNil(APC64Palette.parseIndex("128"))
+        XCTAssertNil(APC64Palette.parseIndex("not-a-color"))
+
+        // Exact hex match against Ableton/APC64 green (#00ff00 -> 21) and red (#ff0000 -> 5)
+        XCTAssertEqual(APC64Palette.parseIndex("#00ff00"), 21)
+        XCTAssertEqual(APC64Palette.parseIndex("#ff0000"), 5)
+        XCTAssertEqual(APC64Palette.parseIndex("#0000ff"), 45)
+        XCTAssertEqual(APC64Palette.parseRGBBytes("#ff5400"), [255, 84, 0])
+        XCTAssertEqual(APC64Palette.parseRGBBytes("green"), [0, 255, 0])
+
+        let model = OverlayModel(startServices: false, autoClaimDAW: true)
+        let mock = MockAPC64Transport()
+        model.transport = mock
+        XCTAssertEqual(model.handle("led pad:-3,4 green 6").text(), "ok")
+        XCTAssertEqual(mock.sentChannel.last?.0, [0x96, 19, 21])
+        XCTAssertEqual(model.handle("led pad:1,1 #ff0000 6").text(), "ok")
+        XCTAssertEqual(mock.sentChannel.last?.0, [0x96, 56, 5])
+        XCTAssertEqual(model.handle("oled-color cyan").text(), "ok")
+        XCTAssertEqual(mock.sentChannel.last?.0, APC64Protocol.oledBacklight(color: 37))
+        XCTAssertEqual(model.handle("strip-led 1 1 #00ff00 9000").text(), "ok")
+        XCTAssertEqual(model.stripLEDColors[1], 21)
+    }
+
+    @MainActor
+    func testLiveChordRecognitionAndNoteViewCalibration() {
+        // Pure recognizer checks across major, minor, 7th, inversion, power chord
+        XCTAssertEqual(ChordRecognizer.recognize([60, 64, 67])?.symbol, "C")
+        XCTAssertEqual(ChordRecognizer.recognize([69, 72, 76])?.symbol, "Am")
+        XCTAssertEqual(ChordRecognizer.recognize([60, 64, 67, 71])?.symbol, "Cmaj7")
+        XCTAssertEqual(ChordRecognizer.recognize([67, 71, 74, 77])?.symbol, "G7")
+        XCTAssertEqual(ChordRecognizer.recognize([64, 67, 72])?.symbol, "C/E")
+        XCTAssertEqual(ChordRecognizer.recognize([48, 55])?.symbol, "C5")
+        XCTAssertNil(ChordRecognizer.recognize([60]))
+
+        // Interactive 2-tap Note calibration (chromatic 4ths: bottom-left C2=36, top-right F#5=78)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("apc64-cal-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let model = OverlayModel(startServices: false, autoClaimDAW: false, runtimeDirectory: tempDir, backupsDirectory: tempDir)
+
+        XCTAssertTrue(model.handle("calibrate start").text().contains("waiting-bottom-left"))
+        XCTAssertEqual(model.calibrationPhase, .waitingBottomLeft)
+
+        model.ingest(MIDIIncoming(source: "APC64 Notes", isDAWPort: false, message: .noteOn(channel: 1, note: 36, velocity: 100)))
+        XCTAssertEqual(model.calibrationPhase, .waitingTopRight(bottomLeftNote: 36))
+        model.ingest(MIDIIncoming(source: "APC64 Notes", isDAWPort: false, message: .noteOff(channel: 1, note: 36, velocity: 0)))
+
+        model.ingest(MIDIIncoming(source: "APC64 Notes", isDAWPort: false, message: .noteOn(channel: 1, note: 78, velocity: 100)))
+        XCTAssertEqual(model.calibrationPhase, .idle)
+        XCTAssertEqual(model.noteCalibration?.layoutGuess, "chromatic-4ths")
+        XCTAssertEqual(model.noteCalibration?.rowStep, 5)
+        XCTAssertEqual(model.noteCalibration?.colStep, 1)
+        model.ingest(MIDIIncoming(source: "APC64 Notes", isDAWPort: false, message: .noteOff(channel: 1, note: 78, velocity: 0)))
+
+        // Play Cmaj7 (C4=60, E4=64, G4=67, B4=71) and verify both chord detection + calibrated pad illumination
+        for note: UInt8 in [60, 64, 67, 71] {
+            model.ingest(MIDIIncoming(source: "APC64 Notes", isDAWPort: false, message: .noteOn(channel: 1, note: note, velocity: 108)))
+        }
+        XCTAssertEqual(model.currentChord?.symbol, "Cmaj7")
+        XCTAssertTrue(model.chordTrail.contains("Cmaj7"))
+        XCTAssertFalse(model.calibratedHeldPads.isEmpty)
+        XCTAssertTrue(model.allHeldControlsForHUD.contains("pad:4,5") || model.allHeldControlsForHUD.contains("pad:3,1"))
+
+        let stateJSON = model.handle("state").text()
+        XCTAssertTrue(stateJSON.contains("\"symbol\":\"Cmaj7\""))
+        XCTAssertTrue(stateJSON.contains("\"layoutGuess\":\"chromatic-4ths\""))
+
+        // Releasing all notes clears currentChord & calibratedHeldPads while preserving chordTrail
+        for note: UInt8 in [60, 64, 67, 71] {
+            model.ingest(MIDIIncoming(source: "APC64 Notes", isDAWPort: false, message: .noteOff(channel: 1, note: note, velocity: 0)))
+        }
+        XCTAssertNil(model.currentChord)
+        XCTAssertTrue(model.calibratedHeldPads.isEmpty)
+        XCTAssertTrue(model.chordTrail.contains("Cmaj7"))
+
+        // Explicit calibrate set & clear
+        XCTAssertTrue(model.handle("calibrate set C2 F#5").text().contains("\"bottomLeftNote\":36"))
+        XCTAssertEqual(model.handle("calibrate clear").text(), "ok")
+        XCTAssertNil(model.noteCalibration)
+    }
+
+    @MainActor
+    func testGuardedGlobalAndProjectSysExEditingBackupVerifyAndRollback() async {
+        let tempBackups = FileManager.default.temporaryDirectory.appendingPathComponent("apc64-backups-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempBackups) }
+        let model = OverlayModel(startServices: false, autoClaimDAW: true, runtimeDirectory: tempBackups, backupsDirectory: tempBackups)
+        model.sysexTimeoutSeconds = 0.25
+
+        let mock = MockAPC64Transport()
+        model.transport = mock
+
+        // Simulated hardware memory for global settings (with non-zero unknown bytes) and project slot 0
+        var hwGlobal = [UInt8](repeating: 0, count: 56)
+        hwGlobal[1] = 0xAA // unknown byte that MUST survive field-level merge
+        hwGlobal[40] = 0x55
+        var hwProject = [UInt8](repeating: 0, count: 880)
+        hwProject[11] = 0x77 // reserved pad byte b11 that MUST survive patchPad
+        hwProject[20] = 0x33 // untouched pad 1 byte
+        var corruptAfterWrite = false
+        var sawWriteSinceArm = false
+
+        mock.onSysExSent = { bytes in
+            guard bytes.count >= 8 else { return }
+            let cmd = bytes[4]
+            if cmd == 0x17 { // Global Read Request
+                let replyBytes = (corruptAfterWrite && sawWriteSinceArm) ? [UInt8](repeating: 0x01, count: 56) : hwGlobal
+                let reply = APC64GlobalSettings(rawBytes: replyBytes)
+                Task { @MainActor in
+                    model.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .globalSettingsReply(reply)))
+                }
+            } else if cmd == 0x18 { // Global Write
+                if corruptAfterWrite { sawWriteSinceArm = true }
+                if case .globalSettingsReply(let written) = APC64Protocol.decodeSysEx(bytes) {
+                    hwGlobal = written.rawBytes
+                }
+            } else if cmd == 0x13 { // Project Read Request
+                let slot = bytes[7]
+                let reply = APC64Project(slot: slot, rawBytes: hwProject)
+                Task { @MainActor in
+                    model.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .projectReply(reply)))
+                }
+            } else if cmd == 0x14 { // Project Write
+                if case .projectReply(let written) = APC64Protocol.decodeSysEx(bytes) {
+                    hwProject = written.rawBytes
+                }
+            }
+        }
+
+        // 1. Guarded global-set verifies read-back, preserves unknown bytes, and writes backup file
+        let globalResp = await model.handleAsync("global-set mode=standalone led-level=75 sync=usb")
+        XCTAssertTrue(globalResp.text().contains("\"verified\":true"))
+        XCTAssertEqual(hwGlobal[20], 1)
+        XCTAssertEqual(hwGlobal[21], 1)
+        XCTAssertEqual(hwGlobal[55], 2)
+        XCTAssertEqual(hwGlobal[1], 0xAA, "Unknown global bytes must be preserved")
+        XCTAssertEqual(hwGlobal[40], 0x55, "Untouched global bytes must be preserved")
+
+        // 2. Guarded project-pad patches only target pad and preserves reserved/neighbor bytes
+        let padResp = await model.handleAsync("project-pad 0 pad:-1,1 --note C4 --color #ff0000 --aftertouch on --channel 2")
+        XCTAssertTrue(padResp.text().contains("\"verified\":true"))
+        XCTAssertEqual(hwProject[0], 0) // C
+        XCTAssertEqual(hwProject[1], 1) // poly AT on
+        XCTAssertEqual(hwProject[2], 2) // channel 2
+        XCTAssertEqual(hwProject[3], 5) // octave 5 -> note 60 (C4)
+        XCTAssertEqual(hwProject[4], 255) // rest R
+        XCTAssertEqual(hwProject[5], 0)   // rest G
+        XCTAssertEqual(hwProject[6], 0)   // rest B
+        XCTAssertEqual(hwProject[11], 0x77, "Reserved pad byte must be preserved")
+        XCTAssertEqual(hwProject[20], 0x33, "Other pads must be untouched")
+
+        // 3. Guarded project-strip patches strip 1
+        let stripResp = await model.handleAsync("project-strip 0 1 --cc 74 --bipolar on --channel 3 --color cyan")
+        XCTAssertTrue(stripResp.text().contains("\"verified\":true"))
+        let stripOff = 64 * 12
+        XCTAssertEqual(hwProject[stripOff + 1], 74)
+        XCTAssertEqual(hwProject[stripOff + 4], 3)
+        XCTAssertEqual(hwProject[stripOff + 13], 1)
+
+        // 4. Backup command saves global + slot 0
+        let backupResp = await model.handleAsync("backup")
+        XCTAssertTrue(backupResp.text().contains("\"count\":2"))
+
+        // 5. Verification mismatch triggers automatic rollback to pre-write global state
+        let preRollback = hwGlobal
+        corruptAfterWrite = true
+        sawWriteSinceArm = false
+        let failResp = await model.handleAsync("global-set led-level=100")
+        XCTAssertTrue(failResp.text().contains("rolled back"), "Expected rollback error, got \(failResp.text())")
+        XCTAssertEqual(hwGlobal, preRollback, "Rollback must restore exact pre-write bytes")
+    }
+
+    @MainActor
+    func testStreamingWatchDeliversNDJSONEventsOverUnixSocket() async throws {
+        let model = OverlayModel(startServices: false, autoClaimDAW: false)
+        let sockDir = URL(fileURLWithPath: "/tmp/apc64-w-\(String(UUID().uuidString.prefix(8)))", isDirectory: true)
+        try FileManager.default.createDirectory(at: sockDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sockDir) }
+        let sockURL = sockDir.appendingPathComponent("control.sock")
+
+        let server = SocketServer(path: sockURL) { line in
+            await model.handleSocketLine(line)
+        }
+        server.start()
+        defer { server.stop() }
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        // Connect a background reader requesting 2 live NDJSON events
+        let readerTask = Task.detached(priority: .userInitiated) { () -> [String] in
+            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+            guard fd >= 0 else { return [] }
+            defer { close(fd) }
+            var addr = sockaddr_un()
+            addr.sun_family = sa_family_t(AF_UNIX)
+            sockURL.path.withCString { p in
+                withUnsafeMutableBytes(of: &addr.sun_path) {
+                    $0.copyBytes(from: UnsafeRawBufferPointer(start: p, count: min(sockURL.path.utf8.count + 1, $0.count)))
+                }
+            }
+            let connected = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                }
+            }
+            guard connected == 0 else { return [] }
+            let req = Array("watch --count 2\n".utf8)
+            _ = req.withUnsafeBytes { write(fd, $0.baseAddress!, req.count) }
+
+            var buffer = Data()
+            var chunk = [UInt8](repeating: 0, count: 1024)
+            while true {
+                let n = read(fd, &chunk, chunk.count)
+                if n <= 0 { break }
+                buffer.append(contentsOf: chunk[..<n])
+            }
+            return String(decoding: buffer, as: UTF8.self)
+                .split(separator: "\n")
+                .map(String.init)
+        }
+
+        // Wait briefly for subscription to attach, then emit 2 hardware events
+        try await Task.sleep(nanoseconds: 100_000_000)
+        model.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .controlPress(controlID: "play", velocity: 127)))
+        model.ingest(MIDIIncoming(source: "APC64 Notes", isDAWPort: false, message: .noteOn(channel: 1, note: 60, velocity: 105)))
+
+        let lines = await readerTask.value
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertTrue(lines[0].contains("PLAY pressed"))
+        XCTAssertTrue(lines[1].contains("Note On C4"))
+    }
+
+    @MainActor
     func testResourceMonitorReadsLocalProcessStats() {
         let monitor = AppResourceMonitor(autoStart: false)
         monitor.sample()
@@ -421,5 +662,34 @@ final class APC64OverlayTests: XCTestCase {
             FaceplateView(model: seqModel, resources: resources)
         }
         try render("04-pad-color-floating.png", rootView: padBackdropView)
+
+        // 5. Calibrated Note-mode live chord recognition (Cmaj7 badge + illuminated pads + exact palette strip LEDs)
+        let chordTempDir = FileManager.default.temporaryDirectory.appendingPathComponent("apc64-snap-cal-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: chordTempDir) }
+        let chordModel = OverlayModel(startServices: false, autoClaimDAW: false, runtimeDirectory: chordTempDir, backupsDirectory: chordTempDir)
+        chordModel.transport = MockAPC64Transport()
+        chordModel.updatePorts(
+            sources: ["APC64 DAW", "APC64 Notes", "APC64 MIDI", "APC64 Custom"],
+            destinations: ["APC64 DAW", "APC64 Notes", "APC64 MIDI", "APC64 Custom"]
+        )
+        chordModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .identityReply(APC64Identity(firmware: "1.2.1.6", serial: "SN001"))))
+        chordModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .padModeReport(.note)))
+        _ = chordModel.handle("calibrate set C2 F#5")
+        _ = chordModel.handle("strip-led 1 1 cyan 11000")
+        _ = chordModel.handle("strip-led 2 1 #00ff00 8400")
+        _ = chordModel.handle("strip-led 5 3 magenta 13200")
+        for note: UInt8 in [48, 52, 55, 59] { // Cmaj7 voiced cleanly inside bottom-left region
+            chordModel.ingest(MIDIIncoming(source: "APC64 Notes", isDAWPort: false, message: .noteOn(channel: 1, note: note, velocity: 108)))
+        }
+        _ = chordModel.handle(#"show pad:-3,4 --color green --text "Play Cmaj7 in Note mode" --oled "CHORD CMAJ7" --expect "Matched pads light cyan; badge reads Cmaj7""#)
+        let chordBackdropView = ZStack {
+            LinearGradient(
+                colors: [Color(red: 0.24, green: 0.30, blue: 0.42), Color(red: 0.16, green: 0.22, blue: 0.32)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            FaceplateView(model: chordModel, resources: resources)
+        }
+        try render("05-note-chord-calibrated.png", rootView: chordBackdropView)
     }
 }

@@ -537,8 +537,8 @@ struct FaceplateView: View {
                         .position(x: scaled.midX, y: scaled.midY)
                 }
 
-                // Live physically held controls
-                ForEach(Array(model.heldControls).sorted(), id: \.self) { heldID in
+                // Live physically held controls (including calibrated Note-mode pads)
+                ForEach(Array(model.allHeldControlsForHUD).sorted(), id: \.self) { heldID in
                     if let heldControl = FaceplateLayout.control(for: heldID) {
                         let scaled = scaleRect(heldControl.rect, by: scale)
                         ControlOutlineShape(kind: heldControl.shape, scale: scale)
@@ -936,12 +936,30 @@ struct FaceplateView: View {
 
             // 2. Live hardware & proxy state
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Text("DEVICE STATE")
                         .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(Color(white: 0.66))
                         .tracking(0.6)
                     Spacer()
+                    if model.calibrationPhase != .idle {
+                        Text("CAL")
+                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(accentYellow, in: RoundedRectangle(cornerRadius: 3))
+                            .lineLimit(1)
+                    }
+                    if let chord = model.currentChord {
+                        Text(chord.symbol)
+                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(modeGreen, in: RoundedRectangle(cornerRadius: 3))
+                            .lineLimit(1)
+                    }
                     if model.heldControls.contains("shift") {
                         Text("SHIFT")
                             .font(.system(size: 8.5, weight: .bold, design: .monospaced))
