@@ -9,7 +9,7 @@ import SwiftUI
 
 /// `manual` subcommands. Page numbers are 1-based PDF page numbers (the `#page=` anchor),
 /// not the page numbers printed in the guide.
-enum ManualCommand: Equatable {
+public enum ManualCommand: Equatable {
     case status
     case fetch(from: String?)
     case search(query: String, limit: Int)
@@ -18,9 +18,9 @@ enum ManualCommand: Equatable {
     case show(page: Int, highlights: ManualHighlightSpec, caption: String?)
     case hide
 
-    static let usage = "usage: manual <status | fetch [--from <pdf>] | search <query> [--limit N] | text <page> | image <page> [--find <t>]... [--box x,y,w,h]... [--scale N] [--out <png>] | show <page> [--find <t>]... [--box x,y,w,h]... [--text <caption>] | hide>"
+    public static let usage = "usage: manual <status | fetch [--from <pdf>] | search <query> [--limit N] | text <page> | image <page> [--find <t>]... [--box x,y,w,h]... [--scale N] [--out <png>] | show <page> [--find <t>]... [--box x,y,w,h]... [--text <caption>] | hide>"
 
-    static func parse(_ args: [String]) -> Result<ManualCommand, Error> {
+    public static func parse(_ args: [String]) -> Result<ManualCommand, Error> {
         guard let sub = args.first else { return .failure(CmdError(usage)) }
         let rest = Array(args.dropFirst())
         switch sub {
@@ -107,11 +107,11 @@ enum ManualCommand: Equatable {
 
 /// Highlights requested on a page: phrases to find and explicit boxes in page points
 /// (top-left origin, y down, as in a rendered page image divided by its scale).
-struct ManualHighlightSpec: Equatable {
-    var find: [String] = []
-    var boxes: [CGRect] = []
+public struct ManualHighlightSpec: Equatable {
+    public var find: [String] = []
+    public var boxes: [CGRect] = []
 
-    static func parseBox(_ raw: String) -> CGRect? {
+    public static func parseBox(_ raw: String) -> CGRect? {
         let parts = raw.split(separator: ",").map { Double($0.trimmingCharacters(in: .whitespaces)) }
         guard parts.count == 4, let x = parts[0], let y = parts[1], let w = parts[2], let h = parts[3], w > 0, h > 0 else {
             return nil
@@ -122,17 +122,30 @@ struct ManualHighlightSpec: Equatable {
 
 // MARK: - Library
 
-/// The official APC64 User Guide, cached outside the repository (which never stores manual
-/// PDFs) and verified against a pinned checksum so page numbers stay valid.
-@MainActor
-final class ManualLibrary {
-    nonisolated static let sourceURL = URL(string: "https://cdn.inmusicbrands.com/akai/APC64/APC64%20-%20User%20Guide%20-%20v1.1.pdf")!
-    nonisolated static let pinnedSHA256 = "db3b7edf52de4d91908c58f35d817d4bcf08b2485ec4515e47ea30ce871de749"
-    nonisolated static let fileName = "APC64-User-Guide-v1.1.pdf"
+/// Where a device's official user guide comes from, pinned by checksum so page numbers stay valid.
+public struct ManualSource: Equatable {
+    public let title: String
+    public let url: URL
+    public let sha256: String
+    /// Name of the cached copy.
+    public let fileName: String
 
-    let directory: URL
-    let expectedSHA256: String
-    var download: (URL) async throws -> Data = { url in
+    public init(title: String, url: URL, sha256: String, fileName: String) {
+        self.title = title
+        self.url = url
+        self.sha256 = sha256
+        self.fileName = fileName
+    }
+}
+
+/// A device's official user guide, cached outside the repository (which never stores manual
+/// PDFs) and verified against its pinned checksum.
+@MainActor
+public final class ManualLibrary {
+    public let source: ManualSource
+    public let directory: URL
+    public let expectedSHA256: String
+    public var download: (URL) async throws -> Data = { url in
         let (data, response) = try await URLSession.shared.data(from: url)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
             throw CmdError("download failed with HTTP \(http.statusCode)")
@@ -141,39 +154,45 @@ final class ManualLibrary {
     }
     private var cached: PDFDocument?
 
-    init(directory: URL, expectedSHA256: String = ManualLibrary.pinnedSHA256) {
+    /// `expectedSHA256` overrides the source's checksum (tests use synthetic PDFs).
+    public init(directory: URL, source: ManualSource, expectedSHA256: String? = nil) {
         self.directory = directory
-        self.expectedSHA256 = expectedSHA256
+        self.source = source
+        self.expectedSHA256 = expectedSHA256 ?? source.sha256
     }
 
-    var fileURL: URL { directory.appendingPathComponent(Self.fileName) }
-    var rendersDirectory: URL { directory.appendingPathComponent("renders", isDirectory: true) }
+    public var fileURL: URL { directory.appendingPathComponent(source.fileName) }
+    public var rendersDirectory: URL { directory.appendingPathComponent("renders", isDirectory: true) }
 
     /// The verified document, or `nil` when it has not been fetched.
-    var document: PDFDocument? {
+    public var document: PDFDocument? {
         if let cached { return cached }
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
         cached = PDFDocument(url: fileURL)
         return cached
     }
+}
 
-    func requireDocument() throws -> PDFDocument {
+extension ManualLibrary {
+    public func requireDocument() throws -> PDFDocument {
         guard let document else {
-            throw CmdError("manual not installed; run `apc64-overlay manual fetch` (or `manual fetch --from <pdf>`)")
+            throw CmdError("manual not installed; run `manual fetch` (or `manual fetch --from <pdf>`)")
         }
         return document
     }
 
-    func statusJSON() -> [String: Any] {
-        var obj: [String: Any] = ["installed": document != nil, "source": Self.sourceURL.absoluteString, "sha256": expectedSHA256]
+    public func statusJSON() -> [String: Any] {
+        var obj: [String: Any] = ["installed": document != nil, "title": source.title, "source": source.url.absoluteString, "sha256": expectedSHA256]
         if let document {
             obj["pages"] = document.pageCount
             obj["path"] = fileURL.path
         }
         return obj
     }
+}
 
-    func fetch(from path: String?) async throws {
+extension ManualLibrary {
+    public func fetch(from path: String?) async throws {
         let data: Data
         if let path {
             let url = URL(fileURLWithPath: NSString(string: path).expandingTildeInPath)
@@ -183,12 +202,12 @@ final class ManualLibrary {
                 throw CmdError("cannot read \(url.path): \(error.localizedDescription)")
             }
         } else {
-            data = try await download(Self.sourceURL)
+            data = try await download(source.url)
         }
         try install(data)
     }
 
-    func install(_ data: Data) throws {
+    public func install(_ data: Data) throws {
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         guard digest == expectedSHA256 else {
             throw CmdError("checksum mismatch (got \(digest.prefix(12))…, expected \(expectedSHA256.prefix(12))…); Akai may have published a new guide revision")
@@ -199,7 +218,7 @@ final class ManualLibrary {
         cached = nil
     }
 
-    func page(_ number: Int) throws -> PDFPage {
+    public func page(_ number: Int) throws -> PDFPage {
         let document = try requireDocument()
         guard (1...document.pageCount).contains(number), let page = document.page(at: number - 1) else {
             throw CmdError("page out of range (1..\(document.pageCount))")
@@ -207,18 +226,24 @@ final class ManualLibrary {
         return page
     }
 
-    func text(page number: Int) throws -> String {
+    public func text(page number: Int) throws -> String {
         try page(number).string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
-    struct SearchHit: Equatable {
-        let page: Int
-        let matches: Int
-        let snippet: String
+    public struct SearchHit: Equatable {
+        public let page: Int
+        public let matches: Int
+        public let snippet: String
+
+        public init(page: Int, matches: Int, snippet: String) {
+            self.page = page
+            self.matches = matches
+            self.snippet = snippet
+        }
     }
 
     /// Pages containing `query` (case-insensitive), in page order, with the first matching line.
-    func search(_ query: String, limit: Int) throws -> [SearchHit] {
+    public func search(_ query: String, limit: Int) throws -> [SearchHit] {
         let document = try requireDocument()
         var hits: [Int: (count: Int, snippet: String)] = [:]
         for selection in document.findString(query, withOptions: [.caseInsensitive, .diacriticInsensitive]) {
@@ -234,7 +259,7 @@ final class ManualLibrary {
         return hits.keys.sorted().prefix(limit).map { SearchHit(page: $0, matches: hits[$0]!.count, snippet: hits[$0]!.snippet) }
     }
 
-    static func snippet(for query: String, in text: String) -> String {
+    public static func snippet(for query: String, in text: String) -> String {
         let lines = text.components(separatedBy: .newlines)
         let line = lines.first { $0.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
             ?? lines.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
@@ -245,7 +270,7 @@ final class ManualLibrary {
     /// Boxes (page points, top-left origin) of `phrase` on a page. The most specific matches
     /// win: exact case before case-insensitive, then whole words before word fragments, so
     /// "STEP SEQ" marks the button name rather than every "Step Sequencer".
-    func find(_ phrase: String, onPage number: Int) throws -> [CGRect] {
+    public func find(_ phrase: String, onPage number: Int) throws -> [CGRect] {
         let document = try requireDocument()
         let page = try page(number)
         let height = page.bounds(for: .mediaBox).height
@@ -264,7 +289,7 @@ final class ManualLibrary {
     }
 
     /// Whether the characters just outside a match are not letters or digits.
-    static func isWholeWord(_ selection: PDFSelection, phrase: String) -> Bool {
+    public static func isWholeWord(_ selection: PDFSelection, phrase: String) -> Bool {
         guard let widened = selection.copy() as? PDFSelection else { return true }
         widened.extend(atStart: 1)
         widened.extend(atEnd: 1)
@@ -277,7 +302,7 @@ final class ManualLibrary {
     }
 
     /// Resolves `--find` phrases and `--box` rectangles to page-point highlight boxes.
-    func highlights(_ spec: ManualHighlightSpec, onPage number: Int) throws -> [CGRect] {
+    public func highlights(_ spec: ManualHighlightSpec, onPage number: Int) throws -> [CGRect] {
         var boxes: [CGRect] = []
         for phrase in spec.find {
             let found = try find(phrase, onPage: number)
@@ -294,12 +319,12 @@ final class ManualLibrary {
         return boxes
     }
 
-    func pageSize(_ number: Int) throws -> CGSize {
+    public func pageSize(_ number: Int) throws -> CGSize {
         try page(number).bounds(for: .mediaBox).size
     }
 
     /// Renders a page at `scale` pixels per point with highlight boxes drawn in.
-    func render(page number: Int, scale: CGFloat, highlights: [CGRect]) throws -> CGImage {
+    public func render(page number: Int, scale: CGFloat, highlights: [CGRect]) throws -> CGImage {
         let page = try page(number)
         let bounds = page.bounds(for: .mediaBox)
         let width = Int((bounds.width * scale).rounded())
@@ -334,7 +359,7 @@ final class ManualLibrary {
         return image
     }
 
-    func writePNG(_ image: CGImage, to url: URL) throws {
+    public func writePNG(_ image: CGImage, to url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let rep = NSBitmapImageRep(cgImage: image)
         guard let data = rep.representation(using: .png, properties: [:]) else { throw CmdError("PNG encoding failed") }
@@ -345,19 +370,27 @@ final class ManualLibrary {
 // MARK: - Viewer state
 
 /// A manual page shown to the user in the floating viewer.
-struct ManualView: Equatable {
-    let page: Int
-    let caption: String?
+public struct ManualView: Equatable {
+    public let page: Int
+    public let caption: String?
     /// Highlight boxes in page points, top-left origin.
-    let highlights: [CGRect]
-    let pageSize: CGSize
-    let image: CGImage
+    public let highlights: [CGRect]
+    public let pageSize: CGSize
+    public let image: CGImage
 
-    static func == (lhs: ManualView, rhs: ManualView) -> Bool {
+    public init(page: Int, caption: String?, highlights: [CGRect], pageSize: CGSize, image: CGImage) {
+        self.page = page
+        self.caption = caption
+        self.highlights = highlights
+        self.pageSize = pageSize
+        self.image = image
+    }
+
+    public static func == (lhs: ManualView, rhs: ManualView) -> Bool {
         lhs.page == rhs.page && lhs.caption == rhs.caption && lhs.highlights == rhs.highlights && lhs.image === rhs.image
     }
 
-    func jsonObject() -> [String: Any] {
+    public func jsonObject() -> [String: Any] {
         var obj: [String: Any] = ["page": page, "highlights": highlights.map(ScreenPointerJSON.rect)]
         if let caption { obj["caption"] = caption }
         return obj
@@ -366,15 +399,24 @@ struct ManualView: Equatable {
 
 // MARK: - Viewer UI
 
-struct ManualPageView: View {
-    let view: ManualView
-    let pageCount: Int
-    var onClose: () -> Void = {}
+public struct ManualPageView: View {
+    public let view: ManualView
+    public let pageCount: Int
+    /// Shown in the header when the page has no caption.
+    public var title: String = "User Guide"
+    public var onClose: () -> Void = {}
+
+    public init(view: ManualView, pageCount: Int, title: String = "User Guide", onClose: @escaping () -> Void = {}) {
+        self.view = view
+        self.pageCount = pageCount
+        self.title = title
+        self.onClose = onClose
+    }
 
     /// Compact, regular-weight header text.
-    static let headerFont = AppFonts.nsFont(size: 12)
+    public static let headerFont = AppFonts.nsFont(size: 12)
 
-    var body: some View {
+    public var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text("p.\(view.page)/\(pageCount)")
@@ -384,7 +426,7 @@ struct ManualPageView: View {
                     .padding(.vertical, 1)
                     .background(RoundedRectangle(cornerRadius: 4).fill(Color.yellow))
                     .fixedSize()
-                Text(view.caption ?? "APC64 User Guide")
+                Text(view.caption ?? title)
                     .font(Font(Self.headerFont))
                     .foregroundColor(Color(white: view.caption == nil ? 0.6 : 0.92))
                     .lineLimit(1)
@@ -427,14 +469,14 @@ struct ManualPageView: View {
 /// Floating page viewer. It is a non-activating panel: an agent opening it never takes
 /// focus, and clicking it makes it key (for page keys) without activating this app, so
 /// the DAW stays the frontmost app.
-final class ManualPanel: NSPanel {
+public final class ManualPanel: NSPanel {
     /// Called with -1 or +1 when the user presses ←/h or →/l while the panel is key.
-    var onTurn: (Int) -> Void = { _ in }
+    public var onTurn: (Int) -> Void = { _ in }
 
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
+    public override var canBecomeKey: Bool { true }
+    public override var canBecomeMain: Bool { false }
 
-    override func keyDown(with event: NSEvent) {
+    public override func keyDown(with event: NSEvent) {
         guard let delta = Self.pageDelta(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers) else {
             super.keyDown(with: event)
             return
@@ -442,7 +484,7 @@ final class ManualPanel: NSPanel {
         onTurn(delta)
     }
 
-    static func pageDelta(keyCode: UInt16, characters: String?) -> Int? {
+    public static func pageDelta(keyCode: UInt16, characters: String?) -> Int? {
         switch keyCode {
         case 123: return -1 // left arrow
         case 124: return 1 // right arrow
@@ -456,50 +498,65 @@ final class ManualPanel: NSPanel {
     }
 }
 
-final class ManualHostingView: NSHostingView<ManualPageView> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+public final class ManualHostingView: NSHostingView<ManualPageView> {
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// What the manual viewer draws from and reports to.
+@MainActor
+public protocol ManualViewerSource: AnyObject {
+    var manualView: ManualView? { get }
+    var manualViewPublisher: AnyPublisher<ManualView?, Never> { get }
+    /// Page count of the installed guide, if any.
+    var manualPageCount: Int? { get }
+    /// The guide's title, shown when a page has no caption.
+    var manualTitle: String { get }
+    /// Persisted viewer frame.
+    var uiState: UIStateStore { get }
+    func hideManual(byUser: Bool)
+    func turnManualPage(by delta: Int)
 }
 
 /// Shows the model's current manual page in a floating, draggable, resizable panel whose
 /// frame is saved to the UI state store.
 @MainActor
-final class ManualPanelController: NSObject, NSWindowDelegate {
-    static let headerHeight: CGFloat = 30
-    static let minimumWidth: CGFloat = 320
+public final class ManualPanelController: NSObject, NSWindowDelegate {
+    public static let headerHeight: CGFloat = 30
+    public static let minimumWidth: CGFloat = 320
 
-    private let model: OverlayModel
+    private let model: ManualViewerSource
     private let anchor: () -> CGRect?
-    private(set) var panel: ManualPanel?
+    public private(set) var panel: ManualPanel?
     private var subscription: AnyCancellable?
     private var tracker: WindowFrameTracker?
     private var pageSize = CGSize(width: 595, height: 842)
 
     /// `anchor` returns the HUD frame; a first-time viewer opens beside it.
-    init(model: OverlayModel, anchor: @escaping () -> CGRect? = { nil }) {
+    public init(model: ManualViewerSource, anchor: @escaping () -> CGRect? = { nil }) {
         self.model = model
         self.anchor = anchor
         super.init()
-        subscription = model.$manualView.sink { [weak self] view in self?.render(view) }
+        subscription = model.manualViewPublisher.sink { [weak self] view in self?.render(view) }
     }
 
-    var isShowing: Bool { panel?.isVisible ?? false }
+    public var isShowing: Bool { panel?.isVisible ?? false }
 
     /// Default panel size for a page: 78% of the visible screen height, keeping the page's aspect ratio.
-    static func panelSize(page: CGSize, visible: CGRect) -> CGSize {
+    public static func panelSize(page: CGSize, visible: CGRect) -> CGSize {
         let pageHeight = max(200, visible.height * 0.78 - headerHeight)
         let width = min((pageHeight * page.width / page.height).rounded(), visible.width * 0.9)
         return fitted(width: width, page: page)
     }
 
     /// Window size whose area below the header has exactly the page's aspect ratio.
-    static func fitted(width: CGFloat, page: CGSize) -> CGSize {
+    public static func fitted(width: CGFloat, page: CGSize) -> CGSize {
         let w = max(minimumWidth, width).rounded()
         return CGSize(width: w, height: (headerHeight + w * page.height / page.width).rounded())
     }
 
     /// Aspect-locked size for a live resize from `current` toward `proposed`: whichever edge
     /// the user is dragging further drives the other.
-    static func constrainedResize(from current: CGSize, to proposed: CGSize, page: CGSize) -> CGSize {
+    public static func constrainedResize(from current: CGSize, to proposed: CGSize, page: CGSize) -> CGSize {
         let dw = abs(proposed.width - current.width)
         let dh = abs(proposed.height - current.height) * page.width / page.height
         if dw >= dh {
@@ -508,13 +565,13 @@ final class ManualPanelController: NSObject, NSWindowDelegate {
         return fitted(width: (proposed.height - headerHeight) * page.width / page.height, page: page)
     }
 
-    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+    public func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
         Self.constrainedResize(from: sender.frame.size, to: frameSize, page: pageSize)
     }
 
     /// First-time frame: left of the HUD on the HUD's screen, top-aligned with it, or the
     /// screen's top-left corner when there is no room beside the HUD.
-    static func defaultFrame(size: CGSize, anchor: CGRect?, screens: [CGRect]) -> CGRect {
+    public static func defaultFrame(size: CGSize, anchor: CGRect?, screens: [CGRect]) -> CGRect {
         let visible = anchor.flatMap { hud in screens.first { $0.intersects(hud) } } ?? screens.first ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let top = min(anchor?.maxY ?? visible.maxY - 20, visible.maxY)
         var x = visible.minX + 20
@@ -525,7 +582,7 @@ final class ManualPanelController: NSObject, NSWindowDelegate {
         return CGRect(x: x, y: y, width: size.width, height: min(size.height, visible.height))
     }
 
-    func close() {
+    public func close() {
         model.hideManual(byUser: true)
     }
 
@@ -537,8 +594,8 @@ final class ManualPanelController: NSObject, NSWindowDelegate {
         pageSize = view.pageSize
         let panel = self.panel ?? makePanel(for: view)
         self.panel = panel
-        let pageCount = model.manual.document?.pageCount ?? view.page
-        let hosting = ManualHostingView(rootView: ManualPageView(view: view, pageCount: pageCount) { [weak self] in self?.close() })
+        let pageCount = model.manualPageCount ?? view.page
+        let hosting = ManualHostingView(rootView: ManualPageView(view: view, pageCount: pageCount, title: model.manualTitle) { [weak self] in self?.close() })
         // The window sizes the page, never the page's natural pixel size the window.
         hosting.sizingOptions = []
         panel.contentView = hosting
@@ -570,8 +627,8 @@ final class ManualPanelController: NSObject, NSWindowDelegate {
         panel.minSize = Self.fitted(width: Self.minimumWidth, page: view.pageSize)
         panel.delegate = self
         panel.setFrame(frame, display: false)
-        panel.onTurn = { [weak model] delta in model?.turnManualPage(by: delta) }
-        tracker = WindowFrameTracker(window: panel) { [weak model] frame in
+        panel.onTurn = { [weak model] (delta: Int) in model?.turnManualPage(by: delta) }
+        tracker = WindowFrameTracker(window: panel) { [weak model] (frame: CGRect) in
             model?.uiState.update { $0.manualFrame = StoredRect(frame) }
         }
         return panel

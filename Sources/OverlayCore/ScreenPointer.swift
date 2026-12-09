@@ -9,19 +9,19 @@ import SwiftUI
 /// Rectangles in this file use macOS global display coordinates: origin at the top-left
 /// corner of the primary display, y growing downward, measured in points. These match
 /// `CGWindowListCopyWindowInfo` bounds and logical `screencapture` coordinates.
-struct ScreenInfo: Equatable {
-    let frame: CGRect
-    let scale: CGFloat
+public struct ScreenInfo: Equatable {
+    public let frame: CGRect
+    public let scale: CGFloat
 }
 
-struct WindowInfo: Equatable {
-    let id: Int
-    let owner: String
-    let pid: Int
-    let title: String
-    let bounds: CGRect
+public struct WindowInfo: Equatable {
+    public let id: Int
+    public let owner: String
+    public let pid: Int
+    public let title: String
+    public let bounds: CGRect
 
-    func jsonObject(scale: CGFloat?) -> [String: Any] {
+    public func jsonObject(scale: CGFloat?) -> [String: Any] {
         var obj: [String: Any] = [
             "id": id,
             "owner": owner,
@@ -40,18 +40,18 @@ struct WindowInfo: Equatable {
 
 /// Read access to displays and on-screen windows, injectable so pointer resolution is testable.
 @MainActor
-protocol ScreenEnvironment: AnyObject {
+public protocol ScreenEnvironment: AnyObject {
     func screens() -> [ScreenInfo]
     /// On-screen, normal-layer windows of other processes, ordered front to back.
     func windows() -> [WindowInfo]
 }
 
 extension ScreenEnvironment {
-    func screen(containing point: CGPoint) -> ScreenInfo? {
+    public func screen(containing point: CGPoint) -> ScreenInfo? {
         screens().first { $0.frame.contains(point) }
     }
 
-    func screen(bestFor rect: CGRect) -> ScreenInfo? {
+    public func screen(bestFor rect: CGRect) -> ScreenInfo? {
         let candidates = screens().map { ($0, $0.frame.intersection(rect)) }
             .filter { !$0.1.isNull && $0.1.width > 0 && $0.1.height > 0 }
         return candidates.max { $0.1.width * $0.1.height < $1.1.width * $1.1.height }?.0
@@ -59,7 +59,7 @@ extension ScreenEnvironment {
 
     /// Frontmost window whose owner name contains `query` (case-insensitive), or whose
     /// window ID equals `query` when it is numeric.
-    func window(matching query: String) -> WindowInfo? {
+    public func window(matching query: String) -> WindowInfo? {
         let all = windows()
         if let id = Int(query) {
             return all.first { $0.id == id }
@@ -70,8 +70,10 @@ extension ScreenEnvironment {
 }
 
 @MainActor
-final class SystemScreenEnvironment: ScreenEnvironment {
-    func screens() -> [ScreenInfo] {
+public final class SystemScreenEnvironment: ScreenEnvironment {
+    public init() {}
+
+    public func screens() -> [ScreenInfo] {
         let screens = NSScreen.screens
         guard let primary = screens.first else { return [] }
         let primaryHeight = primary.frame.height
@@ -84,7 +86,7 @@ final class SystemScreenEnvironment: ScreenEnvironment {
         }
     }
 
-    func windows() -> [WindowInfo] {
+    public func windows() -> [WindowInfo] {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
             return []
@@ -114,20 +116,20 @@ final class SystemScreenEnvironment: ScreenEnvironment {
 // MARK: - Requests and markers
 
 /// Parsed `point` command arguments before they are resolved against real displays.
-struct PointRequest: Equatable {
-    var x: Double
-    var y: Double
-    var boxWidth: Double?
-    var boxHeight: Double?
-    var window: String?
-    var pixels = false
-    var text: String?
-    var color = "yellow"
-    var add = false
+public struct PointRequest: Equatable {
+    public var x: Double
+    public var y: Double
+    public var boxWidth: Double?
+    public var boxHeight: Double?
+    public var window: String?
+    public var pixels = false
+    public var text: String?
+    public var color = "yellow"
+    public var add = false
 
-    static let usage = "usage: point <x> <y> [--box <W>x<H>] [--window <app|window-id>] [--px] [--text <t>] [--color <c>] [--add] | point clear"
+    public static let usage = "usage: point <x> <y> [--box <W>x<H>] [--window <app|window-id>] [--px] [--text <t>] [--color <c>] [--add] | point clear"
 
-    static func parse(_ args: [String]) -> Result<PointRequest, Error> {
+    public static func parse(_ args: [String], catalog: DeviceCatalog) -> Result<PointRequest, Error> {
         var positional: [String] = []
         var request = PointRequest(x: 0, y: 0)
         var i = 0
@@ -167,7 +169,7 @@ struct PointRequest: Equatable {
                 switch value(arg) {
                 case .failure(let err): return .failure(err)
                 case .success(let raw):
-                    guard APC64Palette.parseRGBBytes(raw) != nil else {
+                    guard catalog.rgb(forColor: raw) != nil else {
                         return .failure(CmdError("unknown color: \(raw)"))
                     }
                     request.color = raw
@@ -198,20 +200,20 @@ struct PointRequest: Equatable {
 }
 
 /// A resolved on-screen marker in global display points.
-struct ScreenMarker: Equatable {
-    var number: Int
+public struct ScreenMarker: Equatable {
+    public var number: Int
     /// Target rectangle; zero size for a point marker.
-    var rect: CGRect
-    var text: String?
-    var color: String
-    var rgb: [UInt8]
-    var window: WindowInfo?
+    public var rect: CGRect
+    public var text: String?
+    public var color: String
+    public var rgb: [UInt8]
+    public var window: WindowInfo?
     /// The user clicked the marker away; it is no longer drawn.
-    var hidden = false
+    public var hidden = false
 
-    var isPoint: Bool { rect.width == 0 && rect.height == 0 }
+    public var isPoint: Bool { rect.width == 0 && rect.height == 0 }
 
-    func jsonObject() -> [String: Any] {
+    public func jsonObject() -> [String: Any] {
         var obj: [String: Any] = [
             "number": number,
             "kind": isPoint ? "point" : "box",
@@ -229,10 +231,10 @@ struct ScreenMarker: Equatable {
     }
 }
 
-enum ScreenPointerJSON {
+public enum ScreenPointerJSON {
     /// Rect rounded to 0.1 point. Decimal numbers keep JSON output free of binary float noise
     /// (`90.6`, not `90.599999999999994`).
-    static func rect(_ r: CGRect) -> [String: NSNumber] {
+    public static func rect(_ r: CGRect) -> [String: NSNumber] {
         func round(_ v: CGFloat) -> NSNumber {
             let tenths = (Double(v) * 10).rounded()
             if tenths.truncatingRemainder(dividingBy: 10) == 0 {
@@ -244,11 +246,11 @@ enum ScreenPointerJSON {
     }
 }
 
-enum PointerResolution {
-    static let maxMarkers = 16
+public enum PointerResolution {
+    public static let maxMarkers = 16
 
     @MainActor
-    static func resolve(_ request: PointRequest, number: Int, environment: ScreenEnvironment) -> Result<ScreenMarker, Error> {
+    public static func resolve(_ request: PointRequest, number: Int, environment: ScreenEnvironment, catalog: DeviceCatalog) -> Result<ScreenMarker, Error> {
         var origin = CGPoint.zero
         var divisor: CGFloat = 1
         var window: WindowInfo?
@@ -277,7 +279,7 @@ enum PointerResolution {
         guard environment.screen(containing: CGPoint(x: rect.midX, y: rect.midY)) != nil else {
             return .failure(CmdError("target is not on any display"))
         }
-        let rgb = APC64Palette.parseRGBBytes(request.color) ?? [255, 255, 0]
+        let rgb = catalog.rgb(forColor: request.color) ?? [255, 255, 0]
         return .success(ScreenMarker(number: number, rect: rect, text: request.text, color: request.color, rgb: rgb, window: window))
     }
 }
@@ -285,11 +287,11 @@ enum PointerResolution {
 // MARK: - Geometry
 
 /// Arrow and label placement for one marker, in coordinates local to a screen.
-struct PointerLayout: Equatable {
+public struct PointerLayout: Equatable {
     /// Side the arrow arrives from, in preference order: diagonals keep the target and the
     /// row it sits in uncovered, steep diagonals fan out from rows of adjacent cells, and
     /// straight-on arrows are the fallback for crowded areas.
-    enum Direction: CaseIterable {
+    public enum Direction: CaseIterable {
         case fromBottomRight, fromBottomLeft, fromTopRight, fromTopLeft
         case fromSteepBottomRight, fromSteepBottomLeft, fromSteepTopRight, fromSteepTopLeft
         case fromBelow, fromAbove, fromRight, fromLeft
@@ -312,25 +314,25 @@ struct PointerLayout: Equatable {
         }
     }
 
-    let direction: Direction
-    let tail: CGPoint
-    let tip: CGPoint
+    public let direction: Direction
+    public let tail: CGPoint
+    public let tip: CGPoint
     /// Label frame anchored at the arrow tail, kept inside the screen.
-    let label: CGRect
+    public let label: CGRect
 
     /// Arrow lengths tried from shortest to longest; longer arrows stagger labels of
     /// markers that sit too close together for the shortest arrows to separate.
-    static let arrowLengths: [CGFloat] = [120, 175, 235, 300, 370]
-    static let ringRadius: CGFloat = 22
+    public static let arrowLengths: [CGFloat] = [120, 175, 235, 300, 370]
+    public static let ringRadius: CGFloat = 22
     /// Largest pulse scale of a point marker's ring.
-    static let ringPulse: CGFloat = 1.18
+    public static let ringPulse: CGFloat = 1.18
     /// Outer radius of a fully pulsed ring including its halo; arrows and labels stay outside it.
-    static let ringExtent: CGFloat = ringRadius * ringPulse + 5
-    static let labelFont = AppFonts.nsFont(size: 16, weight: .bold)
-    static let labelPadding = CGSize(width: 12, height: 8)
-    static let labelMaxWidth: CGFloat = 360
+    public static let ringExtent: CGFloat = ringRadius * ringPulse + 5
+    public static let labelFont = AppFonts.nsFont(size: 16, weight: .bold)
+    public static let labelPadding = CGSize(width: 12, height: 8)
+    public static let labelMaxWidth: CGFloat = 360
 
-    static func labelSize(_ text: String?, number: Int?) -> CGSize {
+    public static func labelSize(_ text: String?, number: Int?) -> CGSize {
         let content = labelText(text, number: number)
         guard !content.isEmpty else { return .zero }
         let bounds = (content as NSString).boundingRect(
@@ -341,12 +343,12 @@ struct PointerLayout: Equatable {
         return CGSize(width: ceil(bounds.width) + labelPadding.width * 2, height: ceil(bounds.height) + labelPadding.height * 2)
     }
 
-    static func labelText(_ text: String?, number: Int?) -> String {
+    public static func labelText(_ text: String?, number: Int?) -> String {
         [number.map { "\($0)" }, text].compactMap { $0 }.joined(separator: "  ")
     }
 
     /// Distance within which other markers count as neighbours when choosing which way to fan out.
-    static let clusterRadius: CGFloat = 300
+    public static let clusterRadius: CGFloat = 300
 
     /// Lays out several markers on one screen in order. Each marker takes the shortest,
     /// most preferred arrow that keeps its arrow and label on screen without covering
@@ -354,7 +356,7 @@ struct PointerLayout: Equatable {
     /// arrow is clean, the best-ranked fallback wins. Markers prefer directions pointing
     /// away from their neighbours, so a row of cells fans outward instead of every arrow
     /// sweeping across the cells after it.
-    static func makeAll(_ items: [(target: CGRect, labelSize: CGSize)], screen: CGRect) -> [PointerLayout] {
+    public static func makeAll(_ items: [(target: CGRect, labelSize: CGSize)], screen: CGRect) -> [PointerLayout] {
         let targets = items.map { item -> CGRect in
             item.target.width == 0 && item.target.height == 0
                 ? item.target.insetBy(dx: -ringExtent, dy: -ringExtent)
@@ -382,7 +384,7 @@ struct PointerLayout: Equatable {
 
     /// Direction preference for a marker at `point`: directions on the side facing away from
     /// the neighbours' centroid come first, keeping the default order within each group.
-    static func directions(awayFrom neighbours: [CGPoint], at point: CGPoint) -> [Direction] {
+    public static func directions(awayFrom neighbours: [CGPoint], at point: CGPoint) -> [Direction] {
         guard !neighbours.isEmpty else { return Direction.allCases }
         let cx = neighbours.map(\.x).reduce(0, +) / CGFloat(neighbours.count)
         let cy = neighbours.map(\.y).reduce(0, +) / CGFloat(neighbours.count)
@@ -402,7 +404,7 @@ struct PointerLayout: Equatable {
 
     /// Picks the first candidate (shortest arrow first, then direction preference) whose
     /// arrow and label stay inside `screen`, clear of `obstacles`, and cross none of `arrows`.
-    static func make(
+    public static func make(
         target: CGRect,
         labelSize: CGSize,
         screen: CGRect,
@@ -444,7 +446,7 @@ struct PointerLayout: Equatable {
     }
 
     /// Whether the segment from `a` to `b` passes through `rect` (sampled; arrows are short).
-    static func segmentIntersects(_ a: CGPoint, _ b: CGPoint, _ rect: CGRect) -> Bool {
+    public static func segmentIntersects(_ a: CGPoint, _ b: CGPoint, _ rect: CGRect) -> Bool {
         let steps = 32
         return (0...steps).contains { i in
             let t = CGFloat(i) / CGFloat(steps)
@@ -453,7 +455,7 @@ struct PointerLayout: Equatable {
     }
 
     /// Whether segments `p1p2` and `q1q2` properly cross each other.
-    static func segmentsCross(_ p1: CGPoint, _ p2: CGPoint, _ q1: CGPoint, _ q2: CGPoint) -> Bool {
+    public static func segmentsCross(_ p1: CGPoint, _ p2: CGPoint, _ q1: CGPoint, _ q2: CGPoint) -> Bool {
         func orient(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint) -> CGFloat {
             (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
         }
@@ -501,16 +503,16 @@ struct PointerLayout: Equatable {
 // MARK: - Rendering
 
 /// A visible marker positioned on one screen, in coordinates local to that screen.
-struct PlacedMarker {
-    let marker: ScreenMarker
-    let rect: CGRect
-    let layout: PointerLayout
+public struct PlacedMarker {
+    public let marker: ScreenMarker
+    public let rect: CGRect
+    public let layout: PointerLayout
 
     /// Distance from the arrow shaft that still counts as a click on the arrow.
-    static let arrowHitSlop: CGFloat = 10
+    public static let arrowHitSlop: CGFloat = 10
 
     /// Whether a click at `point` lands on any part of the marker: its ring or box, arrow, or label.
-    func contains(_ point: CGPoint) -> Bool {
+    public func contains(_ point: CGPoint) -> Bool {
         let target = marker.isPoint
             ? CGRect(x: rect.midX, y: rect.midY, width: 0, height: 0).insetBy(dx: -PointerLayout.ringExtent, dy: -PointerLayout.ringExtent)
             : rect.insetBy(dx: -5, dy: -5)
@@ -520,7 +522,7 @@ struct PlacedMarker {
         return PlacedMarker.distance(from: point, toSegment: layout.tail, layout.tip) <= PlacedMarker.arrowHitSlop
     }
 
-    static func distance(from p: CGPoint, toSegment a: CGPoint, _ b: CGPoint) -> CGFloat {
+    public static func distance(from p: CGPoint, toSegment a: CGPoint, _ b: CGPoint) -> CGFloat {
         let dx = b.x - a.x
         let dy = b.y - a.y
         let lengthSquared = dx * dx + dy * dy
@@ -530,9 +532,9 @@ struct PlacedMarker {
     }
 }
 
-enum ScreenPointerPlacement {
+public enum ScreenPointerPlacement {
     /// Positions the visible (not clicked-away) markers whose target centre lies on `screenFrame`.
-    static func place(_ markers: [ScreenMarker], screenFrame: CGRect) -> [PlacedMarker] {
+    public static func place(_ markers: [ScreenMarker], screenFrame: CGRect) -> [PlacedMarker] {
         let onScreen = markers.filter { !$0.hidden && screenFrame.contains(CGPoint(x: $0.rect.midX, y: $0.rect.midY)) }
         let rects = onScreen.map { $0.rect.offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY) }
         let showNumbers = markers.count > 1
@@ -544,19 +546,19 @@ enum ScreenPointerPlacement {
     }
 
     /// The marker under a screen-local point, topmost (last drawn) first.
-    static func marker(at point: CGPoint, in placed: [PlacedMarker]) -> Int? {
+    public static func marker(at point: CGPoint, in placed: [PlacedMarker]) -> Int? {
         placed.last { $0.contains(point) }?.marker.number
     }
 }
 
-struct ScreenPointerView: View {
-    let markers: [ScreenMarker]
+public struct ScreenPointerView: View {
+    public let markers: [ScreenMarker]
     /// The displayed screen's frame in global display points.
-    let screenFrame: CGRect
+    public let screenFrame: CGRect
 
     @State private var pulse = false
 
-    var body: some View {
+    public var body: some View {
         let placed = ScreenPointerPlacement.place(markers, screenFrame: screenFrame)
         ZStack(alignment: .topLeading) {
             Color.clear
@@ -637,10 +639,10 @@ struct ScreenPointerView: View {
     }
 }
 
-struct ArrowShape: Shape {
+public struct ArrowShape: Shape {
     /// Arrow proportions for a target. Small boxes (grid cells, keys) get a thinner shaft and
     /// a head no wider than the box, so the head never spills over neighbouring cells.
-    struct Style: Equatable {
+    public struct Style: Equatable {
         let head: CGFloat
         let lineWidth: CGFloat
 
@@ -656,11 +658,11 @@ struct ArrowShape: Shape {
         }
     }
 
-    let tail: CGPoint
-    let tip: CGPoint
-    var head: CGFloat = 22
+    public let tail: CGPoint
+    public let tip: CGPoint
+    public var head: CGFloat = 22
 
-    func path(in rect: CGRect) -> Path {
+    public func path(in rect: CGRect) -> Path {
         var path = Path()
         path.move(to: tail)
         path.addLine(to: tip)
@@ -677,20 +679,20 @@ struct ArrowShape: Shape {
 
 /// Borderless overlay panel on one display. It never becomes key and never activates the
 /// app, so clicking a marker does not take focus away from the app the user is working in.
-final class ScreenPointerWindow: NSPanel {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
+public final class ScreenPointerWindow: NSPanel {
+    public override var canBecomeKey: Bool { false }
+    public override var canBecomeMain: Bool { false }
 }
 
 /// Hosts the marker drawing and turns a click on any part of a marker into a hide. It takes
 /// the first click on the inactive overlay, so one click is enough.
-final class ScreenPointerHostingView: NSHostingView<ScreenPointerView> {
-    var placed: [PlacedMarker] = []
-    var onHide: (Int) -> Void = { _ in }
+public final class ScreenPointerHostingView: NSHostingView<ScreenPointerView> {
+    public var placed: [PlacedMarker] = []
+    public var onHide: (Int) -> Void = { _ in }
 
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func mouseDown(with event: NSEvent) {
+    public override func mouseDown(with event: NSEvent) {
         var local = convert(event.locationInWindow, from: nil)
         if !isFlipped {
             local.y = bounds.height - local.y
@@ -701,12 +703,22 @@ final class ScreenPointerHostingView: NSHostingView<ScreenPointerView> {
     }
 }
 
+/// What the screen-pointer windows draw from: the markers, the displays they sit on, and
+/// where a click on a marker is reported.
+@MainActor
+public protocol ScreenMarkerSource: AnyObject {
+    var screenMarkers: [ScreenMarker] { get }
+    var screenMarkersPublisher: AnyPublisher<[ScreenMarker], Never> { get }
+    var screenEnvironment: ScreenEnvironment { get }
+    func hideScreenMarker(number: Int)
+}
+
 /// Keeps one overlay panel per display that shows a marker. Panels ignore the mouse except
 /// while the cursor is over a marker (its ring or box, arrow, or label), so clicks anywhere
 /// else reach the app underneath.
 @MainActor
-final class ScreenPointerController {
-    private let model: OverlayModel
+public final class ScreenPointerController {
+    private let model: ScreenMarkerSource
     private var windows: [String: ScreenPointerWindow] = [:]
     /// Visible markers per panel, in panel-local top-left coordinates.
     private var placed: [String: [PlacedMarker]] = [:]
@@ -714,10 +726,10 @@ final class ScreenPointerController {
     private var screenObserver: NSObjectProtocol?
     private var mouseMonitors: [Any] = []
 
-    init(model: OverlayModel) {
+    public init(model: ScreenMarkerSource) {
         self.model = model
-        // OverlayModel is main-actor isolated, so changes already arrive on the main thread.
-        subscription = model.$screenMarkers
+        // The source is main-actor isolated, so changes already arrive on the main thread.
+        subscription = model.screenMarkersPublisher
             .sink { [weak self] markers in self?.render(markers) }
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
@@ -733,7 +745,7 @@ final class ScreenPointerController {
     }
 
     /// Frames (global display points) of the overlay windows currently on screen.
-    var visibleFrames: [CGRect] {
+    public var visibleFrames: [CGRect] {
         windows.values.filter(\.isVisible).map { window in
             let primaryHeight = model.screenEnvironment.screens().first?.frame.height ?? 0
             return CGRect(x: window.frame.minX, y: primaryHeight - window.frame.maxY, width: window.frame.width, height: window.frame.height)
@@ -741,7 +753,7 @@ final class ScreenPointerController {
     }
 
     /// Whether the panel under a global display point currently accepts clicks.
-    func acceptsClick(atGlobal point: CGPoint) -> Bool {
+    public func acceptsClick(atGlobal point: CGPoint) -> Bool {
         let primaryHeight = model.screenEnvironment.screens().first?.frame.height ?? 0
         let cocoa = NSPoint(x: point.x, y: primaryHeight - point.y)
         return windows.values.contains { $0.frame.contains(cocoa) && !$0.ignoresMouseEvents }
@@ -749,7 +761,7 @@ final class ScreenPointerController {
 
     /// Makes the panel under the cursor clickable only while the cursor is over a marker.
     /// `location` is in Cocoa screen coordinates, as `NSEvent.mouseLocation` reports.
-    func updateMouse(at location: NSPoint) {
+    public func updateMouse(at location: NSPoint) {
         for (key, window) in windows {
             let local = CGPoint(x: location.x - window.frame.minX, y: window.frame.maxY - location.y)
             let overMarker = window.frame.contains(location) && ScreenPointerPlacement.marker(at: local, in: placed[key] ?? []) != nil
@@ -762,7 +774,7 @@ final class ScreenPointerController {
     /// Simulates a click at a global display point: hides the marker there, as a real click
     /// on the panel would. Returns the hidden marker number.
     @discardableResult
-    func click(atGlobal point: CGPoint) -> Int? {
+    public func click(atGlobal point: CGPoint) -> Int? {
         let primaryHeight = model.screenEnvironment.screens().first?.frame.height ?? 0
         let cocoa = NSPoint(x: point.x, y: primaryHeight - point.y)
         updateMouse(at: cocoa)
@@ -798,7 +810,7 @@ final class ScreenPointerController {
             placed[key] = onScreen
             let view = ScreenPointerHostingView(rootView: ScreenPointerView(markers: markers, screenFrame: screen.frame))
             view.placed = onScreen
-            view.onHide = { [weak model] number in model?.hideScreenMarker(number: number) }
+            view.onHide = { [weak model] (number: Int) in model?.hideScreenMarker(number: number) }
             window.contentView = view
             window.orderFrontRegardless()
         }
@@ -833,7 +845,7 @@ final class ScreenPointerController {
         }
     }
 
-    var isMonitoringMouse: Bool { !mouseMonitors.isEmpty }
+    public var isMonitoringMouse: Bool { !mouseMonitors.isEmpty }
 
     private static func key(_ frame: CGRect) -> String {
         "\(frame.minX),\(frame.minY),\(frame.width),\(frame.height)"

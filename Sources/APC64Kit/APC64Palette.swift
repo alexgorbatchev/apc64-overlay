@@ -2,8 +2,8 @@ import Foundation
 import SwiftUI
 
 /// Verified 128-entry Ableton/APC64 LED color palette (approximate sRGB values).
-enum APC64Palette {
-    static let rgbHexTable: [UInt32] = [
+public enum APC64Palette {
+    public static let rgbHexTable: [UInt32] = [
         0x000000, 0x1E1E1E, 0x7F7F7F, 0xFFFFFF, 0xFF4C4C, 0xFF0000, 0x590000, 0x190000,
         0xFFBD6C, 0xFF5400, 0x591D00, 0x271B00, 0xFFFF4C, 0xFFFF00, 0x595900, 0x191900,
         0x88FF4C, 0x54FF00, 0x1D5900, 0x142B00, 0x4CFF4C, 0x00FF00, 0x005900, 0x001900,
@@ -22,7 +22,7 @@ enum APC64Palette {
         0xA00000, 0x350000, 0x1AD000, 0x074200, 0xB9B000, 0x3F3100, 0xB35F00, 0x4B1502,
     ]
 
-    static let namedIndices: [String: UInt8] = [
+    public static let namedIndices: [String: UInt8] = [
         "off": 0, "black": 0,
         "dimwhite": 1, "dim": 1,
         "grey": 2, "gray": 2,
@@ -41,12 +41,12 @@ enum APC64Palette {
         "pink": 57,
     ]
 
-    static func rgb(for index: UInt8) -> (r: UInt8, g: UInt8, b: UInt8) {
+    public static func rgb(for index: UInt8) -> (r: UInt8, g: UInt8, b: UInt8) {
         let hex = rgbHexTable[Int(min(127, index))]
         return (UInt8((hex >> 16) & 0xFF), UInt8((hex >> 8) & 0xFF), UInt8(hex & 0xFF))
     }
 
-    static func swiftUIColor(for index: UInt8) -> Color {
+    public static func swiftUIColor(for index: UInt8) -> Color {
         if index == 0 {
             return Color(white: 0.25)
         }
@@ -54,7 +54,7 @@ enum APC64Palette {
         return Color(red: Double(r) / 255.0, green: Double(g) / 255.0, blue: Double(b) / 255.0)
     }
 
-    static func nearestIndex(r: UInt8, g: UInt8, b: UInt8) -> UInt8 {
+    public static func nearestIndex(r: UInt8, g: UInt8, b: UInt8) -> UInt8 {
         if r == 0 && g == 0 && b == 0 { return 0 }
         var bestIdx: UInt8 = 3
         var bestDist = Int.max
@@ -73,7 +73,7 @@ enum APC64Palette {
         return bestIdx
     }
 
-    static func parseRGBBytes(_ raw: String) -> [UInt8]? {
+    public static func parseRGBBytes(_ raw: String) -> [UInt8]? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let idx = UInt8(trimmed), idx <= 127 {
             let (r, g, b) = rgb(for: idx)
@@ -92,7 +92,7 @@ enum APC64Palette {
     }
 
     /// Parses a palette index (0..127), a named color (e.g. "green", "dim white"), or a "#RRGGBB" hex string.
-    static func parseIndex(_ raw: String) -> UInt8? {
+    public static func parseIndex(_ raw: String) -> UInt8? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let num = UInt8(trimmed), num <= 127 {
             return num

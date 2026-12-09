@@ -2,24 +2,24 @@ import AppKit
 import Foundation
 
 /// A window frame in Cocoa screen coordinates (bottom-left origin), as `NSWindow.frame` reports.
-struct StoredRect: Codable, Equatable {
-    var x: Double
-    var y: Double
-    var width: Double
-    var height: Double
+public struct StoredRect: Codable, Equatable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
 
-    init(_ rect: CGRect) {
+    public init(_ rect: CGRect) {
         x = Double(rect.minX)
         y = Double(rect.minY)
         width = Double(rect.width)
         height = Double(rect.height)
     }
 
-    var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+    public var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 
     /// The frame if at least a 60x40-point piece of it is still on one of `screens`
     /// (displays can be unplugged or rearranged between launches).
-    func usable(on screens: [CGRect]) -> CGRect? {
+    public func usable(on screens: [CGRect]) -> CGRect? {
         let frame = rect
         guard frame.width > 0, frame.height > 0 else { return nil }
         let visible = screens.contains { screen in
@@ -31,22 +31,22 @@ struct StoredRect: Codable, Equatable {
 }
 
 /// Window layout and viewer state restored on the next launch.
-struct UIState: Codable, Equatable {
-    var hudFrame: StoredRect?
-    var manualFrame: StoredRect?
-    var manualOpen = false
-    var manualPage: Int?
+public struct UIState: Codable, Equatable {
+    public var hudFrame: StoredRect?
+    public var manualFrame: StoredRect?
+    public var manualOpen = false
+    public var manualPage: Int?
 }
 
 /// Persists `UIState` as JSON under the XDG state directory
 /// (`$XDG_STATE_HOME/apc64-overlay/ui-state.json`, default `~/.local/state`).
 /// A store without a URL keeps state in memory only (tests, previews).
 @MainActor
-final class UIStateStore {
-    let url: URL?
-    private(set) var state: UIState
+public final class UIStateStore {
+    public let url: URL?
+    public private(set) var state: UIState
 
-    init(url: URL?) {
+    public init(url: URL?) {
         self.url = url
         if let url, let data = try? Data(contentsOf: url), let decoded = try? JSONDecoder().decode(UIState.self, from: data) {
             state = decoded
@@ -55,10 +55,10 @@ final class UIStateStore {
         }
     }
 
-    static func memory() -> UIStateStore { UIStateStore(url: nil) }
+    public static func memory() -> UIStateStore { UIStateStore(url: nil) }
 
     /// `$XDG_STATE_HOME` when it is an absolute path (as the spec requires), else `~/.local/state`.
-    nonisolated static func defaultURL(environment: [String: String] = ProcessInfo.processInfo.environment, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+    public nonisolated static func defaultURL(environment: [String: String] = ProcessInfo.processInfo.environment, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
         let base: URL
         if let xdg = environment["XDG_STATE_HOME"], xdg.hasPrefix("/") {
             base = URL(fileURLWithPath: xdg, isDirectory: true)
@@ -68,7 +68,7 @@ final class UIStateStore {
         return base.appendingPathComponent("apc64-overlay/ui-state.json")
     }
 
-    func update(_ mutate: (inout UIState) -> Void) {
+    public func update(_ mutate: (inout UIState) -> Void) {
         var next = state
         mutate(&next)
         guard next != state else { return }
@@ -91,10 +91,10 @@ final class UIStateStore {
 
 /// Saves a window's frame to the store whenever the user moves or resizes it.
 @MainActor
-final class WindowFrameTracker {
+public final class WindowFrameTracker {
     private var observers: [NSObjectProtocol] = []
 
-    init(window: NSWindow, save: @escaping (CGRect) -> Void) {
+    public init(window: NSWindow, save: @escaping (CGRect) -> Void) {
         let names: [Notification.Name] = [NSWindow.didMoveNotification, NSWindow.didEndLiveResizeNotification, NSWindow.didResizeNotification]
         observers = names.map { name in
             NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak window] _ in

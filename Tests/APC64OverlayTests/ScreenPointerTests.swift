@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import APC64Overlay
+@testable import APC64Kit
+@testable import OverlayCore
 
 /// Two Retina displays: the primary at the origin and a secondary to its left, as on a
 /// typical desk where global x coordinates of the secondary display are negative.

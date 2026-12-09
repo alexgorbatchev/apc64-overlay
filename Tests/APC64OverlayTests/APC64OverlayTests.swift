@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import APC64Overlay
+@testable import APC64Kit
+@testable import OverlayCore
 
 final class MockAPC64Transport: APC64Transport {
     var sentChannel: [([UInt8], String?)] = []

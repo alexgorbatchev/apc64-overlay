@@ -4,6 +4,8 @@ import PDFKit
 import SwiftUI
 import XCTest
 @testable import APC64Overlay
+@testable import APC64Kit
+@testable import OverlayCore
 
 /// Builds a small multi-page PDF with known text positions, standing in for the user guide
 /// (the real guide is never downloaded in tests).
@@ -62,7 +64,7 @@ final class ManualTests: XCTestCase {
 
     private func installedLibrary() throws -> ManualLibrary {
         let data = ManualFixture.data()
-        let library = ManualLibrary(directory: tempDirectory(), expectedSHA256: ManualFixture.sha256(data))
+        let library = ManualLibrary(directory: tempDirectory(), source: APC64Device.userGuide, expectedSHA256: ManualFixture.sha256(data))
         try library.install(data)
         return library
     }
@@ -120,11 +122,11 @@ final class ManualTests: XCTestCase {
     func testFetchVerifiesChecksumAndReportsStatus() async throws {
         let data = ManualFixture.data()
         let directory = tempDirectory()
-        let library = ManualLibrary(directory: directory, expectedSHA256: ManualFixture.sha256(data))
+        let library = ManualLibrary(directory: directory, source: APC64Device.userGuide, expectedSHA256: ManualFixture.sha256(data))
         let model = try makeModel(library: library)
 
         XCTAssertEqual((try json(model.handle("manual status")))["installed"] as? Bool, false)
-        XCTAssertTrue(model.handle("manual text 1").text().contains("manual not installed; run `apc64-overlay manual fetch`"))
+        XCTAssertTrue(model.handle("manual text 1").text().contains("manual not installed; run `manual fetch`"))
 
         library.download = { _ in Data("not the guide".utf8) }
         let mismatch = await model.handleAsync("manual fetch")
@@ -137,7 +139,7 @@ final class ManualTests: XCTestCase {
             return data
         }
         let fetched = try json(await model.handleAsync("manual fetch"))
-        XCTAssertEqual(requested, ManualLibrary.sourceURL)
+        XCTAssertEqual(requested, APC64Device.userGuide.url)
         XCTAssertEqual(fetched["installed"] as? Bool, true)
         XCTAssertEqual(fetched["pages"] as? Int, 3)
 
@@ -151,7 +153,7 @@ final class ManualTests: XCTestCase {
         XCTAssertTrue(model.handle("manual fetch").text().contains("runs asynchronously"), "the sync path never downloads")
 
         let notPDF = Data("%PDF-nope".utf8)
-        let strict = ManualLibrary(directory: tempDirectory(), expectedSHA256: ManualFixture.sha256(notPDF))
+        let strict = ManualLibrary(directory: tempDirectory(), source: APC64Device.userGuide, expectedSHA256: ManualFixture.sha256(notPDF))
         XCTAssertThrowsError(try strict.install(notPDF)) { XCTAssertTrue($0.localizedDescription.contains("not a readable PDF")) }
     }
 
@@ -180,7 +182,7 @@ final class ManualTests: XCTestCase {
 
     func testBlankPagesAndMatchesAtPageEdges() throws {
         let data = ManualFixture.data(pages: [[("SHIFT", CGPoint(x: 72, y: 72))], []])
-        let library = ManualLibrary(directory: tempDirectory(), expectedSHA256: ManualFixture.sha256(data))
+        let library = ManualLibrary(directory: tempDirectory(), source: APC64Device.userGuide, expectedSHA256: ManualFixture.sha256(data))
         try library.install(data)
         XCTAssertEqual(try library.text(page: 2), "", "a page without a text layer reads as empty")
         XCTAssertEqual(try library.find("SHIFT", onPage: 1).count, 1, "a whole word at the very start and end of a page")
@@ -261,7 +263,7 @@ final class ManualTests: XCTestCase {
 
     func testUserToggleOpensAtLastPageAndRestoreReopensAfterLaunch() async throws {
         let data = ManualFixture.data()
-        let library = ManualLibrary(directory: tempDirectory(), expectedSHA256: ManualFixture.sha256(data))
+        let library = ManualLibrary(directory: tempDirectory(), source: APC64Device.userGuide, expectedSHA256: ManualFixture.sha256(data))
         var downloads = 0
         library.download = { _ in
             downloads += 1
@@ -280,7 +282,7 @@ final class ManualTests: XCTestCase {
         XCTAssertEqual(model.events.first?.kind, "manual-closed")
 
         library.download = { _ in throw CmdError("offline") }
-        let offline = try makeModel(library: ManualLibrary(directory: tempDirectory()), state: .memory())
+        let offline = try makeModel(library: ManualLibrary(directory: tempDirectory(), source: APC64Device.userGuide), state: .memory())
         (offline.manual).download = { _ in throw CmdError("offline") }
         await offline.toggleManualByUser()
         XCTAssertNil(offline.manualView)

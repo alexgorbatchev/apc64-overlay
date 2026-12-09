@@ -1,25 +1,51 @@
 import Foundation
 import SwiftUI
 
-struct SequenceStep: Codable, Identifiable, Equatable {
-    var index: Int // 1-based display index
-    var instruction: String
-    var action: String // press, hold, combo, turn, slide, observe
-    var hold: [String]
-    var controls: [String]
-    var expectedColor: String?
-    var expectedOled: String?
-    var expectedText: String?
-    var completed: Bool
-    var observed: Bool
+/// Device knowledge the device-neutral parts need: which control IDs exist and how they
+/// read, and what colours mean on the device.
+public protocol DeviceCatalog {
+    /// Canonical form of a control ID, or `nil` for an unknown one. `"none"` is the neutral target.
+    func normalize(_ id: String) -> String?
+    /// Name printed on the hardware, e.g. "STEP SEQ".
+    func displayName(for id: String) -> String?
+    /// Default instruction for pressing a control.
+    func instruction(for id: String) -> String
+    /// RGB for a colour argument (palette index, colour name or `#RRGGBB`), or `nil` when invalid.
+    func rgb(forColor raw: String) -> [UInt8]?
+}
 
-    var id: Int { index }
+public struct SequenceStep: Codable, Identifiable, Equatable {
+    public var index: Int // 1-based display index
+    public var instruction: String
+    public var action: String // press, hold, combo, turn, slide, observe
+    public var hold: [String]
+    public var controls: [String]
+    public var expectedColor: String?
+    public var expectedOled: String?
+    public var expectedText: String?
+    public var completed: Bool
+    public var observed: Bool
 
-    var allControls: [String] {
+    public var id: Int { index }
+
+    public init(index: Int, instruction: String, action: String, hold: [String], controls: [String], expectedColor: String?, expectedOled: String?, expectedText: String?, completed: Bool, observed: Bool) {
+        self.index = index
+        self.instruction = instruction
+        self.action = action
+        self.hold = hold
+        self.controls = controls
+        self.expectedColor = expectedColor
+        self.expectedOled = expectedOled
+        self.expectedText = expectedText
+        self.completed = completed
+        self.observed = observed
+    }
+
+    public var allControls: [String] {
         hold + controls
     }
 
-    func jsonObject() -> [String: Any] {
+    public func jsonObject() -> [String: Any] {
         var obj: [String: Any] = [
             "step": index,
             "instruction": instruction,
@@ -35,7 +61,7 @@ struct SequenceStep: Codable, Identifiable, Equatable {
         return obj
     }
 
-    static func parseFlags(_ args: [String], stepIndex: Int = 1) -> Result<SequenceStep, Error> {
+    public static func parseFlags(_ args: [String], stepIndex: Int = 1, catalog: DeviceCatalog) -> Result<SequenceStep, Error> {
         var rawHold: [String] = []
         var rawControls: [String] = []
         var text: String?
@@ -87,7 +113,7 @@ struct SequenceStep: Codable, Identifiable, Equatable {
 
         var hold: [String] = []
         for id in rawHold {
-            guard let normalized = ControlID.normalize(id), normalized != "none" else {
+            guard let normalized = catalog.normalize(id), normalized != "none" else {
                 return .failure(CmdError("unknown control ID: \(id)"))
             }
             hold.append(normalized)
@@ -95,7 +121,7 @@ struct SequenceStep: Codable, Identifiable, Equatable {
 
         var controls: [String] = []
         for id in rawControls {
-            guard let normalized = ControlID.normalize(id), normalized != "none" else {
+            guard let normalized = catalog.normalize(id), normalized != "none" else {
                 return .failure(CmdError("unknown control ID: \(id)"))
             }
             controls.append(normalized)
@@ -123,11 +149,11 @@ struct SequenceStep: Codable, Identifiable, Equatable {
         if let trimmedText, !trimmedText.isEmpty {
             instruction = trimmedText
         } else if !hold.isEmpty, let first = controls.first {
-            let holdNames = hold.map { FaceplateLayout.control(for: $0)?.displayName ?? $0.uppercased() }.joined(separator: " + ")
-            let pressName = FaceplateLayout.control(for: first)?.displayName ?? first.uppercased()
+            let holdNames = hold.map { catalog.displayName(for: $0) ?? $0.uppercased() }.joined(separator: " + ")
+            let pressName = catalog.displayName(for: first) ?? first.uppercased()
             instruction = "Hold \(holdNames) and press \(pressName)"
         } else if let first = controls.first {
-            instruction = ControlID.instruction(first)
+            instruction = catalog.instruction(for: first)
         } else if let trimmedExpect, !trimmedExpect.isEmpty {
             instruction = trimmedExpect
         } else {
@@ -149,22 +175,29 @@ struct SequenceStep: Codable, Identifiable, Equatable {
     }
 }
 
-struct TutorSequence: Equatable {
-    var title: String
-    var autoAdvance: Bool
-    var currentIndex: Int // 0-based index into steps
-    var steps: [SequenceStep]
+public struct TutorSequence: Equatable {
+    public var title: String
+    public var autoAdvance: Bool
+    public var currentIndex: Int // 0-based index into steps
+    public var steps: [SequenceStep]
 
-    var currentStep: SequenceStep? {
+    public init(title: String, autoAdvance: Bool, currentIndex: Int, steps: [SequenceStep]) {
+        self.title = title
+        self.autoAdvance = autoAdvance
+        self.currentIndex = currentIndex
+        self.steps = steps
+    }
+
+    public var currentStep: SequenceStep? {
         guard steps.indices.contains(currentIndex) else { return nil }
         return steps[currentIndex]
     }
 
-    var isFinished: Bool {
+    public var isFinished: Bool {
         !steps.isEmpty && steps.allSatisfy(\.completed)
     }
 
-    mutating func renumber() {
+    public mutating func renumber() {
         for i in steps.indices {
             steps[i].index = i + 1
         }
@@ -175,7 +208,7 @@ struct TutorSequence: Equatable {
         }
     }
 
-    func jsonObject() -> [String: Any] {
+    public func jsonObject() -> [String: Any] {
         [
             "title": title,
             "autoAdvance": autoAdvance,
@@ -187,8 +220,9 @@ struct TutorSequence: Equatable {
     }
 }
 
-enum ExpectedColorPalette {
-    static func resolve(_ raw: String) -> (color: Color, label: String) {
+/// HUD colours for a step's expected-colour hint: friendly names or `#RRGGBB`.
+public enum ExpectedColorPalette {
+    public static func resolve(_ raw: String) -> (color: Color, label: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = trimmed.lowercased()
         switch lower {
@@ -218,10 +252,5 @@ enum ExpectedColorPalette {
         let g = Double((rgb >> 8) & 0xFF) / 255.0
         let b = Double(rgb & 0xFF) / 255.0
         return Color(red: r, green: g, blue: b)
-    }
-
-    /// Verified 128-color Ableton/APC64 palette lookup for LED feedback on the HUD.
-    static func paletteColor(_ index: UInt8) -> Color {
-        APC64Palette.swiftUIColor(for: index)
     }
 }

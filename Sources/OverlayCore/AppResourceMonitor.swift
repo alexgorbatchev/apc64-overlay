@@ -2,15 +2,15 @@ import Darwin
 import Foundation
 
 @MainActor
-final class AppResourceMonitor: ObservableObject {
-    @Published private(set) var cpuPercent: Double = 0.0
-    @Published private(set) var memoryMB: Double = 0.0
+public final class AppResourceMonitor: ObservableObject {
+    @Published public private(set) var cpuPercent: Double = 0.0
+    @Published public private(set) var memoryMB: Double = 0.0
 
     private var timer: Timer?
     private var lastWallTime: CFAbsoluteTime?
     private var lastProcessCPUTime: Double?
 
-    init(autoStart: Bool = true) {
+    public init(autoStart: Bool = true) {
         sample()
         if autoStart {
             timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
@@ -25,7 +25,7 @@ final class AppResourceMonitor: ObservableObject {
         timer?.invalidate()
     }
 
-    func sample() {
+    public func sample() {
         let now = CFAbsoluteTimeGetCurrent()
         let (cpuSeconds, residentBytes) = Self.readCurrentProcessStats()
         if let residentBytes {
@@ -42,11 +42,11 @@ final class AppResourceMonitor: ObservableObject {
         }
     }
 
-    var formattedReadout: String {
+    public var formattedReadout: String {
         String(format: "App CPU %.1f%% · RAM %.0f MB", cpuPercent, max(1.0, memoryMB))
     }
 
-    static func readCurrentProcessStats() -> (cpuSeconds: Double?, residentBytes: UInt64?) {
+    public static func readCurrentProcessStats() -> (cpuSeconds: Double?, residentBytes: UInt64?) {
         var basicInfo = mach_task_basic_info()
         var basicCount = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<integer_t>.size)
         let basicStatus = withUnsafeMutablePointer(to: &basicInfo) {

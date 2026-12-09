@@ -1,22 +1,20 @@
 import CoreMIDI
 import Foundation
 
-struct MIDIIncoming {
-    let source: String
-    let isDAWPort: Bool
-    let message: DecodedHardwareMessage
-}
-
-/// Parses raw MIDI 1.0 byte streams (including multi-packet SysEx) into decoded APC64 messages.
-final class MIDIStreamParser {
+/// Splits raw MIDI 1.0 byte streams into complete messages: channel messages (with running
+/// status) and SysEx frames reassembled across packets. Real-time bytes are dropped, and a
+/// status byte interrupting a SysEx frame abandons it.
+public final class MIDIStreamFramer {
     private var inSysEx = false
     private var sysExBuffer: [UInt8] = []
     private var runningStatus: UInt8 = 0
     private var channelBuffer: [UInt8] = []
     private var expectedChannelLength = 0
 
-    func feed(_ bytes: [UInt8], isDAWPort: Bool) -> [DecodedHardwareMessage] {
-        var decoded: [DecodedHardwareMessage] = []
+    public init() {}
+
+    public func feed(_ bytes: [UInt8]) -> [[UInt8]] {
+        var messages: [[UInt8]] = []
         for byte in bytes {
             // System Real-Time messages (0xF8..0xFF) can be interleaved anywhere without changing state
             if byte >= 0xF8 {
@@ -35,7 +33,7 @@ final class MIDIStreamParser {
             if byte == 0xF7 {
                 if inSysEx {
                     sysExBuffer.append(0xF7)
-                    decoded.append(APC64Protocol.decodeSysEx(sysExBuffer))
+                    messages.append(sysExBuffer)
                     sysExBuffer.removeAll(keepingCapacity: true)
                     inSysEx = false
                 }
@@ -75,13 +73,11 @@ final class MIDIStreamParser {
             }
             channelBuffer.append(byte)
             if channelBuffer.count >= expectedChannelLength {
-                if let msg = APC64Protocol.decodeChannelMessage(bytes: channelBuffer, isDAWPort: isDAWPort) {
-                    decoded.append(msg)
-                }
+                messages.append(channelBuffer)
                 channelBuffer.removeAll(keepingCapacity: true)
             }
         }
-        return decoded
+        return messages
     }
 
     private static func expectedLength(for status: UInt8) -> Int {
@@ -92,24 +88,53 @@ final class MIDIStreamParser {
     }
 }
 
-/// Bidirectional CoreMIDI bridge for Akai APC64 (input observation + SysEx/MIDI output).
-final class MIDIObserver {
-    private let onMessage: (MIDIIncoming) -> Void
+/// Which CoreMIDI endpoints belong to a device, and which of them is its control port.
+public struct MIDIPortSelection {
+    /// Display names of the device's endpoints (e.g. names containing the product name).
+    public var belongsToDevice: (String) -> Bool
+    /// The control (DAW) port: the default destination and the port flagged as primary.
+    public var isPrimary: (String) -> Bool
+    /// Client name shown to CoreMIDI.
+    public var clientName: String
+
+    public init(clientName: String, belongsToDevice: @escaping (String) -> Bool, isPrimary: @escaping (String) -> Bool) {
+        self.clientName = clientName
+        self.belongsToDevice = belongsToDevice
+        self.isPrimary = isPrimary
+    }
+}
+
+/// Sends MIDI and SysEx to one device and delivers complete incoming messages per port.
+public protocol MIDITransport: AnyObject {
+    @discardableResult func sendChannelMIDI(_ bytes: [UInt8], portHint: String?) -> Bool
+    @discardableResult func sendSysEx(_ bytes: [UInt8], portHint: String?) -> Bool
+}
+
+/// Bidirectional CoreMIDI bridge for one device family: watches its endpoints (polling for
+/// hot-plug), frames incoming bytes per source, and sends to a destination chosen by a port
+/// name hint (defaulting to the primary port).
+public final class MIDIObserver: MIDITransport {
+    public typealias MessageHandler = (_ source: String, _ isPrimary: Bool, _ message: [UInt8]) -> Void
+
+    private let selection: MIDIPortSelection
+    private let onMessage: MessageHandler
     private let onPortsChanged: (_ sources: [String], _ destinations: [String]) -> Void
 
     private var client = MIDIClientRef()
     private var outputPort = MIDIPortRef()
-    private var inputPorts: [MIDIEndpointRef: (port: MIDIPortRef, name: String, parser: MIDIStreamParser)] = [:]
+    private var inputPorts: [MIDIEndpointRef: (port: MIDIPortRef, name: String, framer: MIDIStreamFramer)] = [:]
     private var destinations: [String: MIDIEndpointRef] = [:]
     private var timer: DispatchSourceTimer?
     private let lock = NSLock()
     private var lastSourceNames: [String] = []
     private var lastDestinationNames: [String] = []
 
-    init(
-        onMessage: @escaping (MIDIIncoming) -> Void,
+    public init(
+        selection: MIDIPortSelection,
+        onMessage: @escaping MessageHandler,
         onPortsChanged: @escaping (_ sources: [String], _ destinations: [String]) -> Void
     ) {
+        self.selection = selection
         self.onMessage = onMessage
         self.onPortsChanged = onPortsChanged
     }
@@ -118,9 +143,9 @@ final class MIDIObserver {
         stop()
     }
 
-    func start() {
-        MIDIClientCreate("APC64 Proxy" as CFString, nil, nil, &client)
-        MIDIOutputPortCreate(client, "APC64 Proxy Output" as CFString, &outputPort)
+    public func start() {
+        MIDIClientCreate(selection.clientName as CFString, nil, nil, &client)
+        MIDIOutputPortCreate(client, "\(selection.clientName) Output" as CFString, &outputPort)
         refresh()
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
         timer.schedule(deadline: .now() + 2, repeating: 2)
@@ -129,7 +154,7 @@ final class MIDIObserver {
         self.timer = timer
     }
 
-    func stop() {
+    public func stop() {
         timer?.cancel()
         timer = nil
         lock.lock()
@@ -149,21 +174,17 @@ final class MIDIObserver {
         }
     }
 
-    func dawDestination() -> MIDIEndpointRef? {
+    private func primaryDestination() -> MIDIEndpointRef? {
         lock.lock()
         defer { lock.unlock() }
-        if let exact = destinations.first(where: { $0.key.localizedCaseInsensitiveContains("DAW") }) {
-            return exact.value
-        }
-        // On some setups port 0 is simply named "APC64"
-        if let plain = destinations.first(where: { $0.key.caseInsensitiveCompare("APC64") == .orderedSame }) {
-            return plain.value
+        if let primary = destinations.first(where: { selection.isPrimary($0.key) }) {
+            return primary.value
         }
         return destinations.sorted(by: { $0.key < $1.key }).first?.value
     }
 
     @discardableResult
-    func sendChannelMIDI(_ bytes: [UInt8], portHint: String? = nil) -> Bool {
+    public func sendChannelMIDI(_ bytes: [UInt8], portHint: String? = nil) -> Bool {
         guard !bytes.isEmpty, let dest = resolveDestination(portHint: portHint), outputPort != 0 else {
             return false
         }
@@ -174,7 +195,7 @@ final class MIDIObserver {
     }
 
     @discardableResult
-    func sendSysEx(_ bytes: [UInt8], portHint: String? = nil) -> Bool {
+    public func sendSysEx(_ bytes: [UInt8], portHint: String? = nil) -> Bool {
         guard bytes.first == 0xF0, bytes.last == 0xF7, let dest = resolveDestination(portHint: portHint) else {
             return false
         }
@@ -211,7 +232,7 @@ final class MIDIObserver {
             lock.unlock()
             if let found { return found }
         }
-        return dawDestination()
+        return primaryDestination()
     }
 
     private func refresh() {
@@ -221,7 +242,7 @@ final class MIDIObserver {
         for index in 0..<MIDIGetNumberOfSources() {
             let source = MIDIGetSource(index)
             let label = displayName(of: source)
-            guard label.localizedCaseInsensitiveContains("APC64") else { continue }
+            guard selection.belongsToDevice(label) else { continue }
             activeSources.insert(source)
             currentSourceNames.append(label)
             lock.lock()
@@ -236,7 +257,7 @@ final class MIDIObserver {
         for index in 0..<MIDIGetNumberOfDestinations() {
             let dest = MIDIGetDestination(index)
             let label = displayName(of: dest)
-            guard label.localizedCaseInsensitiveContains("APC64") else { continue }
+            guard selection.belongsToDevice(label) else { continue }
             currentDestinations[label] = dest
         }
 
@@ -264,26 +285,25 @@ final class MIDIObserver {
         if MIDIObjectGetStringProperty(endpoint, kMIDIPropertyDisplayName, &value) == noErr, let value {
             return value.takeRetainedValue() as String
         }
-        return "APC64 endpoint"
+        return "MIDI endpoint"
     }
 
     private func connect(source: MIDIEndpointRef, label: String) {
         var port = MIDIPortRef()
-        let parser = MIDIStreamParser()
-        let isDAW = label.localizedCaseInsensitiveContains("DAW") || label.caseInsensitiveCompare("APC64") == .orderedSame
+        let framer = MIDIStreamFramer()
+        let isPrimary = selection.isPrimary(label)
         let handler = onMessage
 
-        let status = MIDIInputPortCreateWithBlock(client, "APC64 In \(label)" as CFString, &port) { packetListPtr, _ in
+        let status = MIDIInputPortCreateWithBlock(client, "\(selection.clientName) In \(label)" as CFString, &port) { packetListPtr, _ in
             let bytes = Self.extractBytes(from: packetListPtr)
-            let messages = parser.feed(bytes, isDAWPort: isDAW)
-            for msg in messages {
-                handler(MIDIIncoming(source: label, isDAWPort: isDAW, message: msg))
+            for message in framer.feed(bytes) {
+                handler(label, isPrimary, message)
             }
         }
 
         if status == noErr, MIDIPortConnectSource(port, source, nil) == noErr {
             lock.lock()
-            inputPorts[source] = (port: port, name: label, parser: parser)
+            inputPorts[source] = (port: port, name: label, framer: framer)
             lock.unlock()
         } else if port != 0 {
             MIDIPortDispose(port)

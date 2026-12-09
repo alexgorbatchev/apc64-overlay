@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import APC64Overlay
+@testable import APC64Kit
+@testable import OverlayCore
 
 @MainActor
 final class DeviceMirrorTests: XCTestCase {

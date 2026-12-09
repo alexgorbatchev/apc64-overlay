@@ -1,13 +1,13 @@
 import Foundation
 
-struct ChordMatch: Codable, Equatable {
-    let symbol: String
-    let root: String
-    let bass: String
-    let quality: String
-    let notes: [Int]
+public struct ChordMatch: Codable, Equatable {
+    public let symbol: String
+    public let root: String
+    public let bass: String
+    public let quality: String
+    public let notes: [Int]
 
-    func jsonObject() -> [String: Any] {
+    public func jsonObject() -> [String: Any] {
         [
             "symbol": symbol,
             "root": root,
@@ -19,7 +19,7 @@ struct ChordMatch: Codable, Equatable {
 }
 
 /// Deterministic chord recognizer for held MIDI notes.
-enum ChordRecognizer {
+public enum ChordRecognizer {
     private static let pitchNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
     private struct Template {
@@ -56,7 +56,7 @@ enum ChordRecognizer {
         Template(intervals: [0, 7], suffix: "5", quality: "power", priority: 70),
     ]
 
-    static func recognize(_ heldNotes: Set<UInt8>) -> ChordMatch? {
+    public static func recognize(_ heldNotes: Set<UInt8>) -> ChordMatch? {
         let sorted = heldNotes.map(Int.init).sorted()
         guard let bassNote = sorted.first else { return nil }
         let pitchClasses = Set(sorted.map { $0 % 12 })
@@ -90,7 +90,7 @@ enum ChordRecognizer {
         )
     }
 
-    static func parseNoteNumber(_ raw: String) -> UInt8? {
+    public static func parseNoteNumber(_ raw: String) -> UInt8? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let direct = UInt8(trimmed), direct <= 127 {
             return direct
@@ -127,25 +127,25 @@ enum ChordRecognizer {
     }
 }
 
-enum CalibrationPhase: Equatable {
+public enum CalibrationPhase: Equatable {
     case idle
     case waitingBottomLeft
     case waitingTopRight(bottomLeftNote: UInt8)
 }
 
-/// Calibrated mapping from incoming Note-mode MIDI notes to physical APC64 pads.
-struct NoteCalibration: Codable, Equatable {
-    let bottomLeftNote: UInt8
-    let topRightNote: UInt8
-    let colStep: Int
-    let rowStep: Int
-    let layoutGuess: String
+/// Calibrated mapping from incoming Note-mode MIDI notes to the pads of an 8x8 grid.
+public struct NoteCalibration: Codable, Equatable {
+    public let bottomLeftNote: UInt8
+    public let topRightNote: UInt8
+    public let colStep: Int
+    public let rowStep: Int
+    public let layoutGuess: String
 
-    init(bottomLeftNote: UInt8, topRightNote: UInt8) {
+    public init(bottomLeftNote: UInt8, topRightNote: UInt8) {
         self.bottomLeftNote = bottomLeftNote
         self.topRightNote = topRightNote
         let span = Int(topRightNote) - Int(bottomLeftNote)
-        // Common APC64 Note layouts across 7 column steps + 7 row steps:
+        // Common grid Note layouts across 7 column steps + 7 row steps:
         // Chromatic 4ths: 7*1 + 7*5 = 42
         // Chromatic 3rds: 7*1 + 7*3 = 28 (minor 3rds) or 7*1 + 7*4 = 35 (major 3rds)
         // Sequential chromatic: 7*1 + 7*8 = 63
@@ -170,12 +170,12 @@ struct NoteCalibration: Codable, Equatable {
         }
     }
 
-    func noteForPad(rowFromTop: Int, col: Int) -> Int {
+    public func noteForPad(rowFromTop: Int, col: Int) -> Int {
         let rowFromBottom = 8 - rowFromTop
         return Int(bottomLeftNote) + rowFromBottom * rowStep + (col - 1) * colStep
     }
 
-    func pads(forNote note: UInt8) -> [String] {
+    public func pads(forNote note: UInt8) -> [String] {
         let target = Int(note)
         var matches: [String] = []
         for row in 1...8 {
@@ -188,12 +188,12 @@ struct NoteCalibration: Codable, Equatable {
         return matches
     }
 
-    func jsonObject() -> [String: Any] {
+    public func jsonObject() -> [String: Any] {
         [
             "bottomLeftNote": Int(bottomLeftNote),
-            "bottomLeftName": APC64Protocol.noteName(bottomLeftNote),
+            "bottomLeftName": MIDINote.name(bottomLeftNote),
             "topRightNote": Int(topRightNote),
-            "topRightName": APC64Protocol.noteName(topRightNote),
+            "topRightName": MIDINote.name(topRightNote),
             "colStep": colStep,
             "rowStep": rowStep,
             "layoutGuess": layoutGuess,

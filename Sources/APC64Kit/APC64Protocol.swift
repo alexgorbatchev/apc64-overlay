@@ -1,6 +1,7 @@
 import Foundation
+import OverlayCore
 
-enum APC64PadMode: UInt8, Codable, CaseIterable, Equatable {
+public enum APC64PadMode: UInt8, Codable, CaseIterable, Equatable {
     case session = 0
     case overview = 1
     case note = 2
@@ -10,7 +11,7 @@ enum APC64PadMode: UInt8, Codable, CaseIterable, Equatable {
     case project = 8
     case custom = 9
 
-    var cliName: String {
+    public var cliName: String {
         switch self {
         case .session: return "session"
         case .overview: return "overview"
@@ -23,7 +24,7 @@ enum APC64PadMode: UInt8, Codable, CaseIterable, Equatable {
         }
     }
 
-    var displayName: String {
+    public var displayName: String {
         switch self {
         case .session: return "SESSION"
         case .overview: return "OVERVIEW"
@@ -36,7 +37,7 @@ enum APC64PadMode: UInt8, Codable, CaseIterable, Equatable {
         }
     }
 
-    var controlID: String? {
+    public var controlID: String? {
         switch self {
         case .session, .overview: return "session"
         case .note, .drum: return "note"
@@ -47,7 +48,7 @@ enum APC64PadMode: UInt8, Codable, CaseIterable, Equatable {
         }
     }
 
-    static func parse(_ raw: String) -> APC64PadMode? {
+    public static func parse(_ raw: String) -> APC64PadMode? {
         switch raw.lowercased() {
         case "session": return .session
         case "overview": return .overview
@@ -62,25 +63,29 @@ enum APC64PadMode: UInt8, Codable, CaseIterable, Equatable {
     }
 }
 
-struct APC64Identity: Codable, Equatable {
-    let firmware: String
-    let serial: String
+public struct APC64Identity: Codable, Equatable {
+    public let firmware: String
+    public let serial: String
 }
 
-struct APC64GlobalSettings: Codable, Equatable {
-    var rawBytes: [UInt8]
+public struct APC64GlobalSettings: Codable, Equatable {
+    public var rawBytes: [UInt8]
 
-    var deviceMode: UInt8 {
+    public init(rawBytes: [UInt8]) {
+        self.rawBytes = rawBytes
+    }
+
+    public var deviceMode: UInt8 {
         get { rawBytes.count > 20 ? rawBytes[20] : 0 }
         set { if rawBytes.count > 20 { rawBytes[20] = newValue } }
     }
-    var deviceModeName: String { deviceMode == 0 ? "ableton-live" : "standalone" }
+    public var deviceModeName: String { deviceMode == 0 ? "ableton-live" : "standalone" }
 
-    var standaloneSync: UInt8 {
+    public var standaloneSync: UInt8 {
         get { rawBytes.count > 21 ? rawBytes[21] : 0 }
         set { if rawBytes.count > 21 { rawBytes[21] = newValue } }
     }
-    var standaloneSyncName: String {
+    public var standaloneSyncName: String {
         switch standaloneSync {
         case 0: return "internal"
         case 1: return "usb"
@@ -89,16 +94,16 @@ struct APC64GlobalSettings: Codable, Equatable {
         }
     }
 
-    var syncOutMask: UInt8 {
+    public var syncOutMask: UInt8 {
         get { rawBytes.count > 22 ? rawBytes[22] : 0 }
         set { if rawBytes.count > 22 { rawBytes[22] = newValue } }
     }
 
-    var ledLevel: UInt8 {
+    public var ledLevel: UInt8 {
         get { rawBytes.count > 55 ? rawBytes[55] : 3 }
         set { if rawBytes.count > 55 { rawBytes[55] = min(3, newValue) } }
     }
-    var ledPercent: Int {
+    public var ledPercent: Int {
         switch ledLevel {
         case 0: return 25
         case 1: return 50
@@ -107,11 +112,11 @@ struct APC64GlobalSettings: Codable, Equatable {
         }
     }
 
-    var cvSources: [UInt8] { rawBytes.count >= 31 ? Array(rawBytes[23..<31]) : [] }
-    var cvChannels: [UInt8] { rawBytes.count >= 39 ? Array(rawBytes[31..<39]) : [] }
-    var drumNotes: [UInt8] { rawBytes.count >= 55 ? Array(rawBytes[39..<55]) : [] }
+    public var cvSources: [UInt8] { rawBytes.count >= 31 ? Array(rawBytes[23..<31]) : [] }
+    public var cvChannels: [UInt8] { rawBytes.count >= 39 ? Array(rawBytes[31..<39]) : [] }
+    public var drumNotes: [UInt8] { rawBytes.count >= 55 ? Array(rawBytes[39..<55]) : [] }
 
-    func jsonObject() -> [String: Any] {
+    public func jsonObject() -> [String: Any] {
         [
             "deviceMode": deviceModeName,
             "deviceModeRaw": Int(deviceMode),
@@ -128,7 +133,7 @@ struct APC64GlobalSettings: Codable, Equatable {
         ]
     }
 
-    mutating func applySetting(key: String, value: String) -> Result<Void, Error> {
+    public mutating func applySetting(key: String, value: String) -> Result<Void, Error> {
         guard rawBytes.count == 56 else {
             return .failure(CmdError("global settings block must be 56 bytes"))
         }
@@ -190,21 +195,21 @@ struct APC64GlobalSettings: Codable, Equatable {
     }
 }
 
-struct APC64ProjectPad: Equatable {
-    let index: Int // 0 = bottom-left .. 63 = top-right
-    var noteInOctave: UInt8
-    var polyAftertouch: Bool
-    var channel: UInt8
-    var octave: UInt8
-    var restRGB: [UInt8]
-    var pressedRGB: [UInt8]
-    var outputMask: UInt8
-    var reserved: UInt8
+public struct APC64ProjectPad: Equatable {
+    public let index: Int // 0 = bottom-left .. 63 = top-right
+    public var noteInOctave: UInt8
+    public var polyAftertouch: Bool
+    public var channel: UInt8
+    public var octave: UInt8
+    public var restRGB: [UInt8]
+    public var pressedRGB: [UInt8]
+    public var outputMask: UInt8
+    public var reserved: UInt8
 
-    var midiNote: Int { Int(octave) * 12 + Int(noteInOctave) }
-    var controlID: String { APC64Protocol.padControlID(forHardwareIndex: index) }
+    public var midiNote: Int { Int(octave) * 12 + Int(noteInOctave) }
+    public var controlID: String { APC64Protocol.padControlID(forHardwareIndex: index) }
 
-    func jsonObject() -> [String: Any] {
+    public func jsonObject() -> [String: Any] {
         [
             "index": index,
             "controlId": controlID,
@@ -220,22 +225,22 @@ struct APC64ProjectPad: Equatable {
     }
 }
 
-struct APC64ProjectStrip: Equatable {
-    let index: Int // 0..7 -> hardware strips 1..8
-    var resolution: UInt8 // 1 = 7-bit, 2 = 14-bit
-    var ccMSB: UInt8
-    var ccLSB: UInt8
-    var reserved3: UInt8
-    var channel: UInt8
-    var reserved5: UInt8
-    var barRGB: [UInt8]
-    var indicatorRGB: [UInt8]
-    var outputMask: UInt8
-    var bipolar: Bool
+public struct APC64ProjectStrip: Equatable {
+    public let index: Int // 0..7 -> hardware strips 1..8
+    public var resolution: UInt8 // 1 = 7-bit, 2 = 14-bit
+    public var ccMSB: UInt8
+    public var ccLSB: UInt8
+    public var reserved3: UInt8
+    public var channel: UInt8
+    public var reserved5: UInt8
+    public var barRGB: [UInt8]
+    public var indicatorRGB: [UInt8]
+    public var outputMask: UInt8
+    public var bipolar: Bool
 
-    var controlID: String { APC64Protocol.stripControlID(forHardwareIndex: index) }
+    public var controlID: String { APC64Protocol.stripControlID(forHardwareIndex: index) }
 
-    func jsonObject() -> [String: Any] {
+    public func jsonObject() -> [String: Any] {
         [
             "index": index + 1,
             "controlId": controlID,
@@ -251,11 +256,16 @@ struct APC64ProjectStrip: Equatable {
     }
 }
 
-struct APC64Project: Equatable {
-    let slot: UInt8
-    var rawBytes: [UInt8] // 880 bytes: 64*12 pads + 8*14 strips
+public struct APC64Project: Equatable {
+    public let slot: UInt8
+    public var rawBytes: [UInt8] // 880 bytes: 64*12 pads + 8*14 strips
 
-    var pads: [APC64ProjectPad] {
+    public init(slot: UInt8, rawBytes: [UInt8]) {
+        self.slot = slot
+        self.rawBytes = rawBytes
+    }
+
+    public var pads: [APC64ProjectPad] {
         guard rawBytes.count >= 64 * 12 else { return [] }
         return (0..<64).map { i in
             let o = i * 12
@@ -273,7 +283,7 @@ struct APC64Project: Equatable {
         }
     }
 
-    var strips: [APC64ProjectStrip] {
+    public var strips: [APC64ProjectStrip] {
         let base = 64 * 12
         guard rawBytes.count >= base + 8 * 14 else { return [] }
         return (0..<8).map { i in
@@ -294,7 +304,7 @@ struct APC64Project: Equatable {
         }
     }
 
-    func jsonObject() -> [String: Any] {
+    public func jsonObject() -> [String: Any] {
         [
             "slot": Int(slot),
             "isLiveEditBuffer": slot == 0,
@@ -305,7 +315,7 @@ struct APC64Project: Equatable {
     }
 
     /// Patches only the requested fields on a single pad record (0..63), preserving unknown byte b11 and all other controls.
-    mutating func patchPad(hardwareIndex: Int, patch: ProjectPadPatch) {
+    public mutating func patchPad(hardwareIndex: Int, patch: ProjectPadPatch) {
         guard (0..<64).contains(hardwareIndex), rawBytes.count >= 880 else { return }
         let o = hardwareIndex * 12
         if let note = patch.midiNote {
@@ -334,7 +344,7 @@ struct APC64Project: Equatable {
     }
 
     /// Patches only the requested fields on a single touch strip record (1..8), preserving reserved bytes b3 and b5.
-    mutating func patchStrip(stripNumber: Int, patch: ProjectStripPatch) {
+    public mutating func patchStrip(stripNumber: Int, patch: ProjectStripPatch) {
         let idx = stripNumber - 1
         guard (0..<8).contains(idx), rawBytes.count >= 880 else { return }
         let o = 64 * 12 + idx * 14
@@ -353,15 +363,15 @@ struct APC64Project: Equatable {
     }
 }
 
-struct ProjectPadPatch: Equatable {
-    var midiNote: UInt8?
-    var polyAftertouch: Bool?
-    var channel: UInt8?
-    var restRGB: [UInt8]?
-    var pressedRGB: [UInt8]?
-    var outputMask: UInt8?
+public struct ProjectPadPatch: Equatable {
+    public var midiNote: UInt8?
+    public var polyAftertouch: Bool?
+    public var channel: UInt8?
+    public var restRGB: [UInt8]?
+    public var pressedRGB: [UInt8]?
+    public var outputMask: UInt8?
 
-    static func parseFlags(_ args: [String]) -> Result<ProjectPadPatch, Error> {
+    public static func parseFlags(_ args: [String]) -> Result<ProjectPadPatch, Error> {
         var patch = ProjectPadPatch()
         var i = 0
         while i < args.count {
@@ -398,17 +408,17 @@ struct ProjectPadPatch: Equatable {
     }
 }
 
-struct ProjectStripPatch: Equatable {
-    var resolution: UInt8?
-    var ccMSB: UInt8?
-    var ccLSB: UInt8?
-    var channel: UInt8?
-    var barRGB: [UInt8]?
-    var indicatorRGB: [UInt8]?
-    var outputMask: UInt8?
-    var bipolar: Bool?
+public struct ProjectStripPatch: Equatable {
+    public var resolution: UInt8?
+    public var ccMSB: UInt8?
+    public var ccLSB: UInt8?
+    public var channel: UInt8?
+    public var barRGB: [UInt8]?
+    public var indicatorRGB: [UInt8]?
+    public var outputMask: UInt8?
+    public var bipolar: Bool?
 
-    static func parseFlags(_ args: [String]) -> Result<ProjectStripPatch, Error> {
+    public static func parseFlags(_ args: [String]) -> Result<ProjectStripPatch, Error> {
         var patch = ProjectStripPatch()
         var i = 0
         while i < args.count {
@@ -452,7 +462,7 @@ struct ProjectStripPatch: Equatable {
     }
 }
 
-enum DecodedHardwareMessage: Equatable {
+public enum DecodedHardwareMessage: Equatable {
     case controlPress(controlID: String, velocity: UInt8)
     case controlRelease(controlID: String)
     case stripValue(stripIndex: Int, controlID: String, value14Bit: UInt16)
@@ -471,14 +481,14 @@ enum DecodedHardwareMessage: Equatable {
 }
 
 /// Akai APC64 MIDI & SysEx protocol codec (verified against firmware 1.2.1.6 spec).
-enum APC64Protocol {
-    static let manufacturerID: UInt8 = 0x47
-    static let deviceID: UInt8 = 0x00
-    static let productID: UInt8 = 0x53
+public enum APC64Protocol {
+    public static let manufacturerID: UInt8 = 0x47
+    public static let deviceID: UInt8 = 0x00
+    public static let productID: UInt8 = 0x53
 
     // MARK: - 7-bit packing (Projects 0x13/0x14 & Global Settings 0x17/0x18)
 
-    static func pack7(_ raw: [UInt8]) -> [UInt8] {
+    public static func pack7(_ raw: [UInt8]) -> [UInt8] {
         var out: [UInt8] = []
         out.reserveCapacity(raw.count + (raw.count + 6) / 7)
         var i = 0
@@ -501,7 +511,7 @@ enum APC64Protocol {
         return out
     }
 
-    static func unpack7(_ packed: [UInt8]) -> [UInt8] {
+    public static func unpack7(_ packed: [UInt8]) -> [UInt8] {
         var out: [UInt8] = []
         out.reserveCapacity((packed.count * 7) / 8 + 1)
         var i = 0
@@ -521,7 +531,7 @@ enum APC64Protocol {
 
     // MARK: - SysEx Framing
 
-    static func akaiSysEx(command: UInt8, payload: [UInt8]) -> [UInt8] {
+    public static func akaiSysEx(command: UInt8, payload: [UInt8]) -> [UInt8] {
         let lenHi = UInt8((payload.count >> 7) & 0x7F)
         let lenLo = UInt8(payload.count & 0x7F)
         var bytes: [UInt8] = [0xF0, manufacturerID, deviceID, productID, command, lenHi, lenLo]
@@ -530,16 +540,16 @@ enum APC64Protocol {
         return bytes
     }
 
-    static let identityRequest: [UInt8] = [0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7]
-    static let dawModeEnable: [UInt8] = akaiSysEx(command: 0x1C, payload: [0x01])
-    static let dawModeDisable: [UInt8] = akaiSysEx(command: 0x1C, payload: [0x00])
-    static let drumModeDisable: [UInt8] = akaiSysEx(command: 0x1B, payload: [0x00])
+    public static let identityRequest: [UInt8] = [0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7]
+    public static let dawModeEnable: [UInt8] = akaiSysEx(command: 0x1C, payload: [0x01])
+    public static let dawModeDisable: [UInt8] = akaiSysEx(command: 0x1C, payload: [0x00])
+    public static let drumModeDisable: [UInt8] = akaiSysEx(command: 0x1B, payload: [0x00])
 
-    static func padModeRequest(_ mode: APC64PadMode) -> [UInt8] {
+    public static func padModeRequest(_ mode: APC64PadMode) -> [UInt8] {
         akaiSysEx(command: 0x19, payload: [mode.rawValue])
     }
 
-    static func oledText(row: UInt8, text: String) -> [UInt8] {
+    public static func oledText(row: UInt8, text: String) -> [UInt8] {
         let ascii = text.prefix(14).unicodeScalars.map { scalar -> UInt8 in
             let v = scalar.value
             return (v >= 0x20 && v <= 0x7E) ? UInt8(v) : 0x20
@@ -550,23 +560,23 @@ enum APC64Protocol {
         return akaiSysEx(command: 0x10, payload: payload)
     }
 
-    static func oledBacklight(color: UInt8) -> [UInt8] {
+    public static func oledBacklight(color: UInt8) -> [UInt8] {
         [0xB0, 0x59, color & 0x7F]
     }
 
-    static func globalSettingsReadRequest() -> [UInt8] {
+    public static func globalSettingsReadRequest() -> [UInt8] {
         akaiSysEx(command: 0x17, payload: [])
     }
 
-    static func encodeGlobalSettings(_ settings: APC64GlobalSettings) -> [UInt8] {
+    public static func encodeGlobalSettings(_ settings: APC64GlobalSettings) -> [UInt8] {
         akaiSysEx(command: 0x18, payload: pack7(settings.rawBytes))
     }
 
-    static func projectReadRequest(slot: UInt8) -> [UInt8] {
+    public static func projectReadRequest(slot: UInt8) -> [UInt8] {
         akaiSysEx(command: 0x13, payload: [min(24, slot)])
     }
 
-    static func encodeProject(_ project: APC64Project) -> [UInt8] {
+    public static func encodeProject(_ project: APC64Project) -> [UInt8] {
         var payload: [UInt8] = [min(24, project.slot)]
         payload.append(contentsOf: pack7(project.rawBytes))
         return akaiSysEx(command: 0x14, payload: payload)
@@ -575,7 +585,7 @@ enum APC64Protocol {
     // MARK: - Control <-> MIDI Note/CC Mapping
 
     /// Hardware pad index 0 = bottom-left (pad:8,1), 63 = top-right (pad:1,8).
-    static func padControlID(forHardwareIndex index: Int) -> String {
+    public static func padControlID(forHardwareIndex index: Int) -> String {
         let clamped = max(0, min(63, index))
         let rowFromBottom = clamped / 8
         let col = (clamped % 8) + 1
@@ -583,18 +593,18 @@ enum APC64Protocol {
         return "pad:\(rowFromTop),\(col)"
     }
 
-    static func hardwarePadIndex(row: Int, column: Int) -> UInt8? {
+    public static func hardwarePadIndex(row: Int, column: Int) -> UInt8? {
         guard (1...8).contains(row), (1...8).contains(column) else { return nil }
         let rowFromBottom = 8 - row
         return UInt8(rowFromBottom * 8 + (column - 1))
     }
 
-    static func stripControlID(forHardwareIndex index: Int) -> String {
+    public static func stripControlID(forHardwareIndex index: Int) -> String {
         let clamped = max(0, min(7, index))
         return clamped < 4 ? "strip:left:\(clamped + 1)" : "strip:right:\(clamped - 3)"
     }
 
-    static func dawNoteToControlID(_ note: UInt8) -> String? {
+    public static func dawNoteToControlID(_ note: UInt8) -> String? {
         switch note {
         case 0...63:
             return padControlID(forHardwareIndex: Int(note))
@@ -636,7 +646,7 @@ enum APC64Protocol {
         }
     }
 
-    static func controlIDToDAWNote(_ id: String) -> (note: UInt8, isRGB: Bool)? {
+    public static func controlIDToDAWNote(_ id: String) -> (note: UInt8, isRGB: Bool)? {
         let normalizedID = ControlID.normalize(id) ?? id
         if normalizedID.hasPrefix("pad:") {
             let parts = normalizedID.dropFirst(4).split(separator: ",")
@@ -667,7 +677,7 @@ enum APC64Protocol {
         return nil
     }
 
-    static func controlLEDMessage(id: String, color: UInt8, behavior: UInt8 = 6) -> [UInt8]? {
+    public static func controlLEDMessage(id: String, color: UInt8, behavior: UInt8 = 6) -> [UInt8]? {
         guard let mapped = controlIDToDAWNote(id) else { return nil }
         if mapped.isRGB {
             return [0x90 | (behavior & 0x0F), mapped.note, color & 0x7F]
@@ -681,17 +691,17 @@ enum APC64Protocol {
         }
     }
 
-    static func stripLEDModeMessage(strip: Int, mode: UInt8) -> [UInt8]? {
+    public static func stripLEDModeMessage(strip: Int, mode: UInt8) -> [UInt8]? {
         guard (1...8).contains(strip) else { return nil }
         return [0xB0, UInt8(103 + strip), min(4, mode)]
     }
 
-    static func stripLEDColorMessage(strip: Int, color: UInt8) -> [UInt8]? {
+    public static func stripLEDColorMessage(strip: Int, color: UInt8) -> [UInt8]? {
         guard (1...8).contains(strip) else { return nil }
         return [0xB0, UInt8(111 + strip), color & 0x7F]
     }
 
-    static func stripPositionMessage(strip: Int, value14Bit: UInt16) -> [UInt8]? {
+    public static func stripPositionMessage(strip: Int, value14Bit: UInt16) -> [UInt8]? {
         guard (1...8).contains(strip) else { return nil }
         let clamped = min(16383, value14Bit)
         let lsb = UInt8(clamped & 0x7F)
@@ -701,7 +711,7 @@ enum APC64Protocol {
 
     // MARK: - Incoming Message Decoders
 
-    static func decodeSysEx(_ bytes: [UInt8]) -> DecodedHardwareMessage {
+    public static func decodeSysEx(_ bytes: [UInt8]) -> DecodedHardwareMessage {
         guard bytes.first == 0xF0, bytes.last == 0xF7 else {
             return .rawSysEx(bytes: bytes)
         }
@@ -750,7 +760,7 @@ enum APC64Protocol {
         return .rawSysEx(bytes: bytes)
     }
 
-    static func decodeChannelMessage(bytes: [UInt8], isDAWPort: Bool) -> DecodedHardwareMessage? {
+    public static func decodeChannelMessage(bytes: [UInt8], isDAWPort: Bool) -> DecodedHardwareMessage? {
         guard !bytes.isEmpty else { return nil }
         let status = bytes[0]
         let kind = status & 0xF0
@@ -801,7 +811,7 @@ enum APC64Protocol {
         }
     }
 
-    static func parseHex(_ text: String) -> [UInt8]? {
+    public static func parseHex(_ text: String) -> [UInt8]? {
         let tokens = text
             .replacingOccurrences(of: ",", with: " ")
             .split(whereSeparator: { $0.isWhitespace })
@@ -826,13 +836,7 @@ enum APC64Protocol {
         return out.isEmpty ? nil : out
     }
 
-    static func hexString(_ bytes: [UInt8]) -> String {
+    public static func hexString(_ bytes: [UInt8]) -> String {
         bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
-    }
-
-    static func noteName(_ note: UInt8) -> String {
-        let names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
-        let octave = Int(note) / 12 - 1
-        return "\(names[Int(note) % 12])\(octave)"
     }
 }

@@ -9,6 +9,13 @@ Native macOS floating HUD and CoreMIDI/SysEx proxy for the Akai APC64.
 - `just run`: builds and launches `.build/debug/apc64-overlay` (pass `--passive` when Ableton Live or Bitwig owns the APC64 `DAW` port).
 - **UI snapshots:** macOS Screen Recording blocks live desktop capture in headless sessions. Render deterministic 2× Retina HUD snapshots via `env APC64_SNAPSHOT_DIR="$PWD/.state/screenshots/<label>" swift test` and keep temporary artifacts under `.state/` (git-ignored).
 
+## Code layout
+
+- `Sources/OverlayCore`: device-neutral primitives (socket and response plumbing, MIDI framing and port bridge, guided steps, chord analysis, light mirroring, screen pointer, manual library and viewer, persisted UI state, fonts). It must not import or name a device module; it reaches device knowledge through `DeviceCatalog`, `MIDIPortSelection`, `ManualSource` and the viewer source protocols.
+- `Sources/APC64Kit`: everything APC64-specific (palette, protocol and decoding, faceplate geometry and artwork, control catalog, guide source).
+- `Sources/APC64Overlay`: the executable (model, commands, HUD view, CLI, app delegate).
+- Build support for another controller as its own device module on top of `OverlayCore`. Before adding device code, check whether `OverlayCore` already provides the primitive; extend it there when the behaviour is not device-specific instead of duplicating it in a device module.
+
 ## Tutor agent skill
 
 - Load [apc64-tutor](.agents/skills/apc64-tutor/SKILL.md) whenever operating `apc64-overlay` to tutor, coach, or guide a user on an Akai APC64.

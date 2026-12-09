@@ -1,45 +1,20 @@
 import Foundation
 
-enum RuntimePaths {
-    static func directory() -> URL {
-        let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("APC64Overlay/runtime", isDirectory: true)
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        chmod(url.path, 0o700)
-        return url
-    }
-
-    /// Cached official user guide and page renders (never inside the repository). Created on
-    /// first install, not here.
-    static func manualDirectory() -> URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("APC64Overlay/manual", isDirectory: true)
-    }
-
-    static func backupsDirectory() -> URL {
-        let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("APC64Overlay/backups", isDirectory: true)
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        chmod(url.path, 0o700)
-        return url
-    }
-}
-
-final class SocketStreamClient: @unchecked Sendable {
-    let id = UUID()
+public final class SocketStreamClient: @unchecked Sendable {
+    public let id = UUID()
     private let fd: Int32
     private let lock = NSLock()
     private var closed = false
-    let maxEvents: Int?
+    public let maxEvents: Int?
     private var sentCount = 0
 
-    init(fd: Int32, maxEvents: Int? = nil) {
+    public init(fd: Int32, maxEvents: Int? = nil) {
         self.fd = fd
         self.maxEvents = maxEvents
     }
 
     /// Sends one NDJSON line. Returns false if the client disconnected or reached maxEvents.
-    func sendLine(_ line: String) -> Bool {
+    public func sendLine(_ line: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         guard !closed else { return false }
@@ -65,7 +40,7 @@ final class SocketStreamClient: @unchecked Sendable {
         return true
     }
 
-    func close() {
+    public func close() {
         lock.lock()
         defer { lock.unlock() }
         closeLocked()
@@ -78,22 +53,22 @@ final class SocketStreamClient: @unchecked Sendable {
     }
 }
 
-enum SocketReply {
+public enum SocketReply {
     case once(Response)
     case stream(initialLines: [String], maxEvents: Int?, attach: @MainActor @Sendable (SocketStreamClient) -> Void)
 }
 
-final class SocketServer {
-    let path: URL
+public final class SocketServer {
+    public let path: URL
     private let handler: (String) async -> SocketReply
     private var fd: Int32 = -1
 
-    init(path: URL, handler: @escaping (String) async -> SocketReply) {
+    public init(path: URL, handler: @escaping (String) async -> SocketReply) {
         self.path = path
         self.handler = handler
     }
 
-    func start() {
+    public func start() {
         signal(SIGPIPE, SIG_IGN)
         recoverStaleSocket()
         fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -123,7 +98,7 @@ final class SocketServer {
         }
     }
 
-    func stop() {
+    public func stop() {
         if fd >= 0 {
             close(fd)
             fd = -1
