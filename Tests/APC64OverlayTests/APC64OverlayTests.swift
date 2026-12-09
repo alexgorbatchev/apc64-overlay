@@ -4,7 +4,8 @@ import XCTest
 final class APC64OverlayTests: XCTestCase {
     func testNeutralDefaultAndAllVisibleControlIDsValidate() {
         XCTAssertEqual(Target().id, "none")
-        XCTAssertTrue(ControlID.valid("step-seq")); XCTAssertTrue(ControlID.valid("play")); XCTAssertTrue(ControlID.valid("track:8")); XCTAssertTrue(ControlID.valid("pad:8,8")); XCTAssertFalse(ControlID.valid("pad:9,1"))
+        XCTAssertTrue(ControlID.valid("step-seq")); XCTAssertTrue(ControlID.valid("play")); XCTAssertTrue(ControlID.valid("track:8")); XCTAssertTrue(ControlID.valid("pad:8,8")); XCTAssertFalse(ControlID.valid("pad:9,1")); XCTAssertTrue(ControlID.valid("scene:8")); XCTAssertTrue(ControlID.valid("strip:left:4")); XCTAssertTrue(ControlID.valid("track-control:8"))
+        XCTAssertEqual(FaceplateLayout.pad(0, 0), CGPoint(x: 156, y: 64)); XCTAssertEqual(FaceplateLayout.pad(7, 7).x, 413.6, accuracy: 0.001); XCTAssertEqual(FaceplateLayout.pad(7, 7).y, 321.6, accuracy: 0.001)
     }
     @MainActor func testHighlightResetsFeedbackAndStatusExposesIt() {
         let model = OverlayModelForTest(); XCTAssertEqual(model.handle("feedback done").text(), "ok"); XCTAssertEqual(model.handle("highlight play Start playback").text(), "ok"); XCTAssertTrue(model.handle("status").text().contains("Start playback")); XCTAssertTrue(model.handle("status").text().contains("Waiting for your response"))
