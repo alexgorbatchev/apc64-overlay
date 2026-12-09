@@ -333,6 +333,8 @@ final class OverlayModel: ObservableObject {
     @Published private(set) var cachedProjects: [UInt8: APC64Project] = [:]
     @Published private(set) var heldControls: Set<String> = []
     @Published private(set) var stripValues: [Int: Double] = [:]
+    @Published private(set) var stripLEDModes: [Int: UInt8] = [:]
+    @Published private(set) var stripLEDColors: [Int: UInt8] = [:]
     @Published private(set) var oledLines: [Int: String] = [:]
     @Published private(set) var inputPorts: [String] = []
     @Published private(set) var outputPorts: [String] = []
@@ -739,11 +741,14 @@ final class OverlayModel: ObservableObject {
                   transport.sendChannelMIDI(modeMsg, portHint: "DAW") else {
                 return .error("no APC64 DAW destination connected")
             }
+            stripLEDModes[strip] = mode
             if let color, let colorMsg = APC64Protocol.stripLEDColorMessage(strip: strip, color: color) {
                 _ = transport.sendChannelMIDI(colorMsg, portHint: "DAW")
+                stripLEDColors[strip] = color
             }
             if let value, let posMsg = APC64Protocol.stripPositionMessage(strip: strip, value14Bit: value) {
                 _ = transport.sendChannelMIDI(posMsg, portHint: "DAW")
+                stripValues[strip] = Double(value) / 16383.0
             }
             return .ok
 

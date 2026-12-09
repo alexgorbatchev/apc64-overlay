@@ -78,6 +78,16 @@ final class APC64OverlayTests: XCTestCase {
         XCTAssertEqual(FaceplateLayout.control(for: "right")?.shape, .cursor(.right))
         XCTAssertEqual(FaceplateLayout.control(for: "up")?.shape, .cursor(.up))
         XCTAssertEqual(FaceplateLayout.control(for: "down")?.shape, .cursor(.down))
+
+        // Verify all 72 touch strip LED indicator dots (9 per strip) stay within canvas and rise bottom-to-top
+        for strip in 1...8 {
+            let dots = FaceplateLayout.stripLEDDots(for: strip)
+            XCTAssertEqual(dots.count, 9)
+            for dot in dots {
+                XCTAssertTrue(canvas.contains(dot), "Strip \(strip) LED dot \(dot) outside canvas")
+            }
+            XCTAssertGreaterThan(dots[0].y, dots[8].y, "Strip \(strip) LED dots must order bottom-to-top")
+        }
     }
 
     func testProtocolPack7AndSysExRoundTrips() {
@@ -357,6 +367,8 @@ final class APC64OverlayTests: XCTestCase {
         seqModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .identityReply(APC64Identity(firmware: "1.2.1.6", serial: "SN001"))))
         seqModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .padModeReport(.stepSeq)))
         seqModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .stripValue(stripIndex: 1, controlID: "strip:left:1", value14Bit: 11800)))
+        _ = seqModel.handle("strip-led 2 1 21 9000")
+        _ = seqModel.handle("strip-led 5 3 5 13500")
         seqModel.ingest(MIDIIncoming(source: "APC64 Notes", isDAWPort: false, message: .noteOn(channel: 1, note: 60, velocity: 112)))
 
         let seqJSON = """

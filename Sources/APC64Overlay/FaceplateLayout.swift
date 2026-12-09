@@ -83,6 +83,29 @@ enum FaceplateLayout {
         controlsByID[id]
     }
 
+    /// Exact 9 LED indicator dot centers beside each Touch Strip (1...8), ordered bottom (0) to top (8).
+    static func stripLEDDots(for stripIndex: Int) -> [CGPoint] {
+        let x: CGFloat
+        let bottomY: CGFloat
+        let stepY: CGFloat
+        switch stripIndex {
+        case 1: x = 39.74; bottomY = 149.45; stepY = 11.098
+        case 2: x = 81.79; bottomY = 149.46; stepY = 11.100
+        case 3: x = 39.74; bottomY = 284.45; stepY = 11.104
+        case 4: x = 81.79; bottomY = 284.45; stepY = 11.104
+        case 5: x = 423.04; bottomY = 149.47; stepY = 11.105
+        case 6: x = 465.05; bottomY = 149.47; stepY = 11.105
+        case 7: x = 423.04; bottomY = 284.48; stepY = 11.110
+        case 8: x = 465.05; bottomY = 284.48; stepY = 11.108
+        default: return []
+        }
+        return (0..<9).map { idx in
+            CGPoint(x: x, y: bottomY - stepY * CGFloat(idx))
+        }
+    }
+
+    static let stripLEDDotDiameter: CGFloat = 2.65
+
     private static func shifted(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
         CGRect(x: x - cropShift, y: y - cropShift, width: w, height: h)
     }
@@ -452,17 +475,48 @@ struct FaceplateView: View {
                     .position(x: scaled.midX, y: scaled.midY)
                 }
 
-                // Live touch strip levels
+                // Live touch strip levels & 9 hardware side LED dots per strip
                 ForEach(1...8, id: \.self) { stripIndex in
-                    if let level = model.stripValues[stripIndex], level > 0.005 {
+                    if let level = model.stripValues[stripIndex] {
+                        let ledMode = model.stripLEDModes[stripIndex] ?? 1
+                        let ledColor = stripDotColor(for: stripIndex, mode: ledMode)
                         let id = APC64Protocol.stripControlID(forHardwareIndex: stripIndex - 1)
-                        if let control = FaceplateLayout.control(for: id) {
+                        if ledMode != 0, let control = FaceplateLayout.control(for: id) {
                             let scaled = scaleRect(control.rect, by: scale)
-                            let barHeight = max(2, (scaled.height - 4 * scale) * CGFloat(min(1, max(0, level))))
-                            RoundedRectangle(cornerRadius: 1.5 * scale)
-                                .fill(liveCyan.opacity(0.32))
-                                .frame(width: max(2, scaled.width - 4 * scale), height: barHeight)
-                                .position(x: scaled.midX, y: scaled.maxY - 2 * scale - barHeight / 2)
+                            let innerHeight = scaled.height - 4 * scale
+                            let innerWidth = max(2, scaled.width - 4 * scale)
+                            let clamped = CGFloat(min(1, max(0, level)))
+                            if ledMode == 3 || ledMode == 4 {
+                                // Bipolar bar from center (0.5) toward clamped level
+                                let centerY = scaled.maxY - 2 * scale - innerHeight * 0.5
+                                let targetY = scaled.maxY - 2 * scale - innerHeight * clamped
+                                let barHeight = max(2, abs(targetY - centerY))
+                                RoundedRectangle(cornerRadius: 1.5 * scale)
+                                    .fill(ledColor.opacity(0.26))
+                                    .frame(width: innerWidth, height: barHeight)
+                                    .position(x: scaled.midX, y: (centerY + targetY) / 2)
+                            } else if clamped > 0.005 {
+                                let barHeight = max(2, innerHeight * clamped)
+                                RoundedRectangle(cornerRadius: 1.5 * scale)
+                                    .fill(ledColor.opacity(0.26))
+                                    .frame(width: innerWidth, height: barHeight)
+                                    .position(x: scaled.midX, y: scaled.maxY - 2 * scale - barHeight / 2)
+                            }
+                        }
+
+                        // Light the exact 9 hardware LED dots beside the strip matching level & mode
+                        let dots = FaceplateLayout.stripLEDDots(for: stripIndex)
+                        let dotDiameter = max(2.8, FaceplateLayout.stripLEDDotDiameter * scale)
+                        ForEach(0..<dots.count, id: \.self) { dotIdx in
+                            if isStripDotLit(dotIndex: dotIdx, level: level, mode: ledMode) {
+                                let center = CGPoint(x: dots[dotIdx].x * scale, y: dots[dotIdx].y * scale)
+                                Circle()
+                                    .fill(ledColor)
+                                    .overlay(Circle().fill(Color.white.opacity(0.55)).padding(dotDiameter * 0.28))
+                                    .shadow(color: ledColor.opacity(0.95), radius: 2.5 * scale, x: 0, y: 0)
+                                    .frame(width: dotDiameter, height: dotDiameter)
+                                    .position(center)
+                            }
                         }
                     }
                 }
@@ -546,6 +600,35 @@ struct FaceplateView: View {
             return model.oledLines.sorted(by: { $0.key < $1.key }).map(\.value)
         }
         return nil
+    }
+
+    private func stripDotColor(for stripIndex: Int, mode: UInt8) -> Color {
+        if let paletteIndex = model.stripLEDColors[stripIndex] {
+            return ExpectedColorPalette.paletteColor(paletteIndex)
+        }
+        switch mode {
+        case 2, 4:
+            return Color(red: 1.0, green: 0.27, blue: 0.27)
+        default:
+            return liveCyan
+        }
+    }
+
+    private func isStripDotLit(dotIndex: Int, level: Double, mode: UInt8) -> Bool {
+        let clamped = min(1.0, max(0.0, level))
+        switch mode {
+        case 0:
+            return false
+        case 3, 4:
+            // Bipolar around center dot (index 4)
+            let target = Int((clamped * 8.0).rounded())
+            return (min(4, target)...max(4, target)).contains(dotIndex)
+        default:
+            // Bar fill from bottom (0) upward aligned with the strip fill level
+            guard clamped > 0.005 else { return false }
+            let dotLevel = Double(dotIndex) / 8.0
+            return dotLevel <= clamped + 0.04
+        }
     }
 
     @ViewBuilder
