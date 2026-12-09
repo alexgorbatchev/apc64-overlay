@@ -559,13 +559,100 @@ final class OverlayModel: ObservableObject {
     @Published private(set) var events: [APC64Event] = []
     @Published private(set) var screenMarkers: [ScreenMarker] = []
     @Published private(set) var manualView: ManualView?
+    /// LEDs the app lit on the DAW port, by control ID; the device shows them in Session view.
+    @Published private(set) var appLEDs: [String: LEDCommand] = [:]
+    /// Slot 0 (the live edit buffer, i.e. the loaded project) read since entering Custom view.
+    @Published private(set) var customProject: APC64Project?
+    /// Custom-view pads held now, resolved from Custom-port notes through `customProject`.
+    @Published private(set) var customHeldPads: Set<String> = []
     let screenEnvironment: ScreenEnvironment
     let manual: ManualLibrary
     let uiState: UIStateStore
     private var manualAnchor: (page: Int, highlights: [CGRect], caption: String?)?
 
     var allHeldControlsForHUD: Set<String> {
-        heldControls.union(calibratedHeldPads)
+        heldControls.union(calibratedHeldPads).union(customHeldPads)
+    }
+
+    /// Lights the HUD can mirror with certainty, by control ID. In Session view the device
+    /// shows exactly the LEDs the host (this app) sent; in Custom view it shows the loaded
+    /// project's rest colours, and pressed colours while a pad is held. Every other view
+    /// draws its own pads, which the device never reports, so nothing is mirrored there.
+    var deviceLights: [String: DeviceLight] {
+        switch deviceMode {
+        case .session?:
+            guard ownership == .activeDAW else { return [:] }
+            var lights: [String: DeviceLight] = [:]
+            for (id, led) in appLEDs {
+                guard let mapped = APC64Protocol.controlIDToDAWNote(id) else { continue }
+                let (r, g, b) = APC64Palette.rgb(for: led.color)
+                let rgb = mapped.isRGB ? [r, g, b] : DeviceLight.singleLEDColor
+                lights[id] = DeviceLight(rgb: rgb, behavior: led.behavior, source: .host)
+            }
+            return lights
+        case .custom?:
+            guard let project = customProject else { return [:] }
+            var lights: [String: DeviceLight] = [:]
+            for pad in project.pads {
+                let rgb = customHeldPads.contains(pad.controlID) ? pad.pressedRGB : pad.restRGB
+                guard rgb.contains(where: { $0 > 0 }) else { continue }
+                lights[pad.controlID] = DeviceLight(rgb: rgb, behavior: 6, source: .project)
+            }
+            return lights
+        default:
+            return [:]
+        }
+    }
+
+    /// Resends every LED the app lit. The device wipes host-drawn Session lights whenever it
+    /// leaves Session view, so they are redrawn each time it comes back.
+    private func repaintAppLEDs() {
+        guard ownership == .activeDAW, let transport else { return }
+        for (id, led) in appLEDs.sorted(by: { $0.key < $1.key }) {
+            if let msg = APC64Protocol.controlLEDMessage(id: id, color: led.color, behavior: led.behavior) {
+                _ = transport.sendChannelMIDI(msg, portHint: "DAW")
+            }
+        }
+    }
+
+    /// Applies a pad-view change, whether the device reported it or the app requested it.
+    private func enterDeviceMode(_ mode: APC64PadMode, requestedByHost: Bool) {
+        let previous = deviceMode
+        deviceMode = mode
+        if previous != mode {
+            calibratedHeldPads.removeAll()
+            customHeldPads.removeAll()
+        }
+        switch mode {
+        case .session:
+            repaintAppLEDs()
+            if requestedByHost {
+                // A requested view is not reported back, so repaint once more after the
+                // device has finished switching.
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    self?.repaintAppLEDs()
+                }
+            }
+        case .custom:
+            customProject = nil
+            if ownership == .activeDAW {
+                Task { [weak self] in
+                    guard let self else { return }
+                    _ = await self.readProjectRaw(slot: 0)
+                }
+            }
+        default:
+            break
+        }
+    }
+
+    /// Custom-view pads are identified by the note and channel their project record sends;
+    /// a note matching more than one pad is not shown, since the pressed pad is unknowable.
+    private func customPad(note: UInt8, channel: UInt8) -> String? {
+        guard deviceMode == .custom, let project = customProject else { return nil }
+        let matches = project.pads.filter { $0.midiNote == Int(note) && $0.channel == channel }
+        return matches.count == 1 ? matches[0].controlID : nil
     }
 
     var activeHoldControls: [String] {
@@ -679,6 +766,7 @@ final class OverlayModel: ObservableObject {
         if !isConnected {
             ownership = .offline
             heldControls.removeAll()
+            forgetDeviceViewState()
             return
         }
 
@@ -713,8 +801,18 @@ final class OverlayModel: ObservableObject {
         let ok = transport.sendSysEx(APC64Protocol.dawModeDisable, portHint: "DAW")
         ownership = isConnected ? .passive : .offline
         heldControls.removeAll()
+        forgetDeviceViewState()
         appendEvent(source: "Proxy", kind: "ownership", controlId: nil, channel: nil, note: nil, controller: nil, value: nil, mode: nil, message: "Released DAW host mode")
         return ok
+    }
+
+    /// Leaving DAW mode or losing the device drops every host-drawn light, and the loaded
+    /// project may change before the next connection.
+    private func forgetDeviceViewState() {
+        appLEDs.removeAll()
+        customProject = nil
+        customHeldPads.removeAll()
+        calibratedHeldPads.removeAll()
     }
 
     func ingest(_ incoming: MIDIIncoming) {
@@ -747,7 +845,13 @@ final class OverlayModel: ObservableObject {
             let noteLabel = APC64Protocol.noteName(note)
             heldNotes.insert(note)
             updateChordState()
-            let mappedPad = handleIncomingNoteOnForCalibrationAndPads(note)
+            var mappedPad: String?
+            if src == "Custom" {
+                mappedPad = customPad(note: note, channel: ch)
+                if let mappedPad { customHeldPads.insert(mappedPad) }
+            } else {
+                mappedPad = handleIncomingNoteOnForCalibrationAndPads(note)
+            }
             appendEvent(source: src, kind: "note-on", controlId: mappedPad, channel: Int(ch), note: Int(note), controller: nil, value: Int(vel), mode: nil, message: "Note On \(noteLabel) (\(note)) ch\(ch) v\(vel)")
             if let mappedPad {
                 checkSequenceObservation(triggeredControl: mappedPad, mode: nil)
@@ -757,12 +861,16 @@ final class OverlayModel: ObservableObject {
             let noteLabel = APC64Protocol.noteName(note)
             heldNotes.remove(note)
             updateChordState()
-            if let cal = noteCalibration {
-                for p in cal.pads(forNote: note) {
-                    calibratedHeldPads.remove(p)
-                }
+            var releasedPad: String?
+            if src == "Custom" {
+                releasedPad = customPad(note: note, channel: ch)
+                if let releasedPad { customHeldPads.remove(releasedPad) }
+            } else if let cal = noteCalibration {
+                let pads = cal.pads(forNote: note)
+                pads.forEach { calibratedHeldPads.remove($0) }
+                releasedPad = deviceMode == .note ? pads.first : nil
             }
-            appendEvent(source: src, kind: "note-off", controlId: noteCalibration?.pads(forNote: note).first, channel: Int(ch), note: Int(note), controller: nil, value: Int(vel), mode: nil, message: "Note Off \(noteLabel) (\(note)) ch\(ch)")
+            appendEvent(source: src, kind: "note-off", controlId: releasedPad, channel: Int(ch), note: Int(note), controller: nil, value: Int(vel), mode: nil, message: "Note Off \(noteLabel) (\(note)) ch\(ch)")
 
         case .polyAftertouch(let ch, let note, let pressure):
             let noteLabel = APC64Protocol.noteName(note)
@@ -775,7 +883,7 @@ final class OverlayModel: ObservableObject {
             appendEvent(source: src, kind: "pitch-bend", controlId: nil, channel: Int(ch), note: nil, controller: nil, value: Int(val), mode: nil, message: "Bend ch\(ch) \(val)")
 
         case .padModeReport(let mode):
-            deviceMode = mode
+            enterDeviceMode(mode, requestedByHost: false)
             appendEvent(source: src, kind: "mode", controlId: mode.controlID, channel: nil, note: nil, controller: nil, value: Int(mode.rawValue), mode: mode.cliName, message: "MODE → \(mode.displayName)")
             checkSequenceObservation(triggeredControl: mode.controlID, mode: mode)
 
@@ -795,6 +903,9 @@ final class OverlayModel: ObservableObject {
 
         case .projectReply(let project):
             cachedProjects[project.slot] = project
+            if project.slot == 0, deviceMode == .custom {
+                customProject = project
+            }
             let waiters = projectWaiters.removeValue(forKey: project.slot) ?? []
             waiters.forEach { $0.resume(returning: project) }
             appendEvent(source: src, kind: "project", controlId: nil, channel: nil, note: nil, controller: nil, value: Int(project.slot), mode: nil, message: "Project slot \(project.slot) loaded")
@@ -1040,7 +1151,9 @@ final class OverlayModel: ObservableObject {
             }
             return nil
         case .idle:
-            guard let cal = noteCalibration else { return nil }
+            // The calibrated layout describes Note view only; Chord and Step notes, or notes
+            // arriving while the view is unknown, cannot be placed on a pad with certainty.
+            guard deviceMode == .note, let cal = noteCalibration else { return nil }
             let pads = cal.pads(forNote: note)
             for p in pads {
                 calibratedHeldPads.insert(p)
@@ -1303,7 +1416,7 @@ final class OverlayModel: ObservableObject {
                 return .error("no APC64 DAW destination connected")
             }
             // Hardware obeys pad-mode request without echoing it back, so update local state
-            deviceMode = mode
+            enterDeviceMode(mode, requestedByHost: true)
             appendEvent(source: "Proxy", kind: "mode", controlId: mode.controlID, channel: nil, note: nil, controller: nil, value: Int(mode.rawValue), mode: mode.cliName, message: "MODE → \(mode.displayName)")
             return .ok
 
@@ -1328,6 +1441,11 @@ final class OverlayModel: ObservableObject {
             guard let transport, transport.sendChannelMIDI(msg, portHint: "DAW") else {
                 return .error("no APC64 DAW destination connected")
             }
+            if color == 0 {
+                appLEDs[resolvedID] = nil
+            } else {
+                appLEDs[resolvedID] = LEDCommand(color: color, behavior: behavior)
+            }
             return .ok
 
         case .ledClear:
@@ -1338,6 +1456,7 @@ final class OverlayModel: ObservableObject {
                     sentAny = true
                 }
             }
+            if sentAny { appLEDs.removeAll() }
             return sentAny ? .ok : .error("no APC64 DAW destination connected")
 
         case .stripLED(let strip, let mode, let color, let value):
@@ -1722,6 +1841,12 @@ final class OverlayModel: ObservableObject {
         }
         if let manualView {
             obj["manualPage"] = manualView.jsonObject()
+        }
+        let lights = deviceLights
+        if !lights.isEmpty {
+            obj["deviceLights"] = lights.mapValues { light -> [String: Any] in
+                ["rgb": light.hex, "behavior": Int(light.behavior), "source": light.source.rawValue]
+            }
         }
         if let identity {
             obj["firmware"] = identity.firmware

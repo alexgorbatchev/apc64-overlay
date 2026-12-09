@@ -33,6 +33,7 @@ Key top-level fields returned by `apc64-overlay state` (alias `status`):
 | `noteCalibration` | `{bottomLeftNote, bottomLeftName, topRightNote, topRightName, colStep, rowStep, layoutGuess, assumed}` (optional) | Active Note-view pad mapping persisted across launches |
 | `stripValues` | `{"1".."8": 0.0..1.0}` | Normalized 14-bit touch-strip positions |
 | `oledLines` | `{"0": string, "1": string}` | Last host-written OLED text rows |
+| `deviceLights` | `{"<control-id>": {rgb: "#RRGGBB", behavior, source}}` (optional) | Lights mirrored on the HUD: `source` is `host` (your `led` commands, Session view, daw-host only) or `project` (slot 0 colours, Custom view); `behavior` uses the `led` codes |
 | `screenMarkers` | `[{number, kind, rect{x,y,width,height}, color, hidden, text?, window?{id, owner, bounds}}]` (optional) | Screen-pointer markers in global display points (`kind` is `point` or `box`; `hidden` once the user clicks the marker away) |
 | `manualPage` | `{page, highlights[rect], caption?}` (optional) | User-guide page open in the viewer; highlight rects are page points, top-left origin |
 | `sequence` | `{title, autoAdvance, currentStep, totalSteps, finished, steps[]}` (optional) | Active step list with per-step `observed` and `completed` flags |

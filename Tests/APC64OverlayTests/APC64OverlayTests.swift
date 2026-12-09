@@ -385,6 +385,12 @@ final class APC64OverlayTests: XCTestCase {
         XCTAssertEqual(model.noteCalibration?.colStep, 1)
         model.ingest(MIDIIncoming(source: "APC64 Notes", isDAWPort: false, message: .noteOff(channel: 1, note: 78, velocity: 0)))
 
+        // Until the device reports Note view, notes cannot be placed on pads with certainty.
+        model.ingest(MIDIIncoming(source: "APC64 Notes", isDAWPort: false, message: .noteOn(channel: 1, note: 60, velocity: 108)))
+        XCTAssertTrue(model.calibratedHeldPads.isEmpty, "unknown view: no calibrated pads")
+        model.ingest(MIDIIncoming(source: "APC64 Notes", isDAWPort: false, message: .noteOff(channel: 1, note: 60, velocity: 0)))
+        model.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .padModeReport(.note)))
+
         // Play Cmaj7 (C4=60, E4=64, G4=67, B4=71) and verify both chord detection + calibrated pad illumination
         for note: UInt8 in [60, 64, 67, 71] {
             model.ingest(MIDIIncoming(source: "APC64 Notes", isDAWPort: false, message: .noteOn(channel: 1, note: note, velocity: 108)))

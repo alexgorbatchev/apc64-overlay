@@ -521,6 +521,9 @@ struct FaceplateView: View {
                     }
                 }
 
+                // Lights mirrored from the device: host-drawn Session LEDs and Custom-view project colours
+                DeviceLightsLayer(lights: model.deviceLights, scale: scale)
+
                 // Active hardware mode indicator (subtle green rim unless highlighted by tutor)
                 if let modeID = model.deviceMode?.controlID,
                    !primarySet.contains(modeID),
@@ -1108,5 +1111,87 @@ struct FaceplateView: View {
         case "Proxy": return modeGreen
         default: return Color(white: 0.72)
         }
+    }
+}
+
+/// Draws mirrored device lights onto their controls. Animated lights (pulse, blink) redraw on
+/// a timeline only while at least one is present.
+struct DeviceLightsLayer: View {
+    let lights: [String: DeviceLight]
+    let scale: CGFloat
+
+    var body: some View {
+        let animated = lights.values.contains { $0.animation != .steady }
+        if animated {
+            TimelineView(.periodic(from: .now, by: 1.0 / 30)) { context in
+                lightsView(at: context.date.timeIntervalSinceReferenceDate)
+            }
+        } else {
+            lightsView(at: 0)
+        }
+    }
+
+    /// Brightness factor of a light at time `t`: steady lights hold their level, pulses swing
+    /// smoothly between 15% and full, blinks switch fully on and off.
+    static func intensity(_ light: DeviceLight, at t: TimeInterval) -> Double {
+        switch light.animation {
+        case .steady:
+            return light.level
+        case .pulse(let period):
+            let phase = (t.truncatingRemainder(dividingBy: period)) / period
+            return 0.15 + 0.85 * (0.5 - 0.5 * cos(phase * 2 * .pi))
+        case .blink(let period):
+            return t.truncatingRemainder(dividingBy: period) < period / 2 ? 1 : 0
+        }
+    }
+
+    /// The light's colour scaled toward black by `factor` (0…1).
+    static func dimmed(_ rgb: [UInt8], by factor: Double) -> Color {
+        let f = min(1, max(0, factor))
+        return Color(red: Double(rgb[0]) / 255 * f, green: Double(rgb[1]) / 255 * f, blue: Double(rgb[2]) / 255 * f)
+    }
+
+    private func lightsView(at t: TimeInterval) -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(lights.keys.sorted(), id: \.self) { id in
+                if let light = lights[id], let control = FaceplateLayout.control(for: id) {
+                    let rect = CGRect(
+                        x: control.rect.minX * scale,
+                        y: control.rect.minY * scale,
+                        width: control.rect.width * scale,
+                        height: control.rect.height * scale
+                    )
+                    let color = Color(red: Double(light.rgb[0]) / 255, green: Double(light.rgb[1]) / 255, blue: Double(light.rgb[2]) / 255)
+                    let amount = Self.intensity(light, at: t)
+                    // Dimming darkens the colour rather than fading it into the faceplate, so
+                    // dim LEDs stay saturated, as on the hardware.
+                    let dimmed = Self.dimmed(light.rgb, by: 0.22 + 0.78 * amount)
+                    if id.hasPrefix("pad:") {
+                        // Unlabelled pads glow solid and keep their bevel outline.
+                        ControlOutlineShape(kind: control.shape, scale: scale)
+                            .fill(dimmed)
+                            .overlay(
+                                ControlOutlineShape(kind: control.shape, scale: scale)
+                                    .stroke(Color.white.opacity(0.28), lineWidth: max(1, 0.8 * scale))
+                            )
+                            .shadow(color: color.opacity(0.6 * amount), radius: 4 * scale * amount)
+                            .frame(width: rect.width, height: rect.height)
+                            .position(x: rect.midX, y: rect.midY)
+                    } else {
+                        // Buttons keep their printed label readable: a faint tint, a lit rim and a glow.
+                        ControlOutlineShape(kind: control.shape, scale: scale)
+                            .fill(color.opacity(0.05 + 0.13 * amount))
+                            .overlay(
+                                ControlOutlineShape(kind: control.shape, scale: scale)
+                                    .stroke(dimmed, lineWidth: max(1.6, 1.5 * scale))
+                            )
+                            .shadow(color: color.opacity(0.75 * amount), radius: 4 * scale * amount)
+                            .frame(width: rect.width, height: rect.height)
+                            .position(x: rect.midX, y: rect.midY)
+                    }
+                }
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
