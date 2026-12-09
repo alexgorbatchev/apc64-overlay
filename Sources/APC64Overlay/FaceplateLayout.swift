@@ -464,7 +464,7 @@ struct FaceplateView: View {
                     VStack(spacing: 1) {
                         ForEach(Array(previewLines.prefix(2).enumerated()), id: \.offset) { _, line in
                             Text(line)
-                                .font(.system(size: max(5.5, 4.6 * scale), weight: .bold, design: .monospaced))
+                                .font(AppFonts.font(size: max(5.5, 4.6 * scale), weight: .bold))
                                 .foregroundStyle(oledPhosphor)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.55)
@@ -655,7 +655,7 @@ struct FaceplateView: View {
                 .position(x: scaled.midX, y: scaled.midY)
 
             Text("HOLD")
-                .font(.system(size: max(7.5, badgeSize.height * 0.62), weight: .black, design: .monospaced))
+                .font(AppFonts.font(size: max(7.5, badgeSize.height * 0.62), weight: .black))
                 .foregroundStyle(.black)
                 .frame(width: badgeSize.width, height: badgeSize.height)
                 .background(holdOrange, in: RoundedRectangle(cornerRadius: 3.5))
@@ -764,13 +764,13 @@ struct FaceplateView: View {
                 HStack(spacing: 6) {
                     if let seq = activeSequence {
                         Text("STEP \(seq.currentIndex + 1)/\(seq.steps.count)")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .font(AppFonts.font(size: 10, weight: .bold))
                             .foregroundStyle(accentYellow)
                             .tracking(0.5)
                             .layoutPriority(1)
                     } else {
                         Text("NEXT CONTROL")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(AppFonts.font(size: 10, weight: .bold))
                             .foregroundStyle(Color(white: 0.66))
                             .tracking(0.6)
                             .layoutPriority(1)
@@ -780,7 +780,7 @@ struct FaceplateView: View {
 
                     if activeSequence == nil {
                         Text(activeControl?.displayName ?? "IDLE")
-                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .font(AppFonts.font(size: 9.5, weight: .bold))
                             .foregroundStyle(isTargeted ? .black : Color(white: 0.72))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
@@ -795,7 +795,7 @@ struct FaceplateView: View {
                         Task { await model.toggleManualByUser() }
                     } label: {
                         Image(systemName: model.manualView == nil ? "book.closed" : "book.fill")
-                            .font(.system(size: 9.5, weight: .bold))
+                            .font(AppFonts.font(size: 9.5, weight: .bold))
                             .foregroundStyle(model.manualView == nil ? Color(white: 0.76) : accentYellow)
                             .frame(width: 20, height: 20)
                             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
@@ -810,7 +810,7 @@ struct FaceplateView: View {
                         NSApp.terminate(nil)
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 9.5, weight: .bold))
+                            .font(AppFonts.font(size: 9.5, weight: .bold))
                             .foregroundStyle(Color(white: 0.76))
                             .frame(width: 20, height: 20)
                             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
@@ -822,7 +822,7 @@ struct FaceplateView: View {
                 }
 
                 Text(currentStep?.instruction ?? model.target.instruction)
-                    .font(.system(size: 13.5, weight: .bold))
+                    .font(AppFonts.font(size: 13.5, weight: .bold))
                     .foregroundStyle(isTargeted ? accentYellow : .white)
                     .lineLimit(3)
                     .minimumScaleFactor(0.82)
@@ -834,7 +834,7 @@ struct FaceplateView: View {
                         ForEach(step.hold, id: \.self) { id in
                             let name = FaceplateLayout.control(for: id)?.displayName ?? id.uppercased()
                             Text("HOLD \(name)")
-                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                .font(AppFonts.font(size: 8.5, weight: .bold))
                                 .foregroundStyle(.black)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 2)
@@ -843,13 +843,13 @@ struct FaceplateView: View {
                         }
                         if !step.hold.isEmpty && !step.controls.isEmpty {
                             Text("+")
-                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                .font(AppFonts.font(size: 9.5, weight: .bold))
                                 .foregroundStyle(Color(white: 0.7))
                         }
                         ForEach(step.controls.prefix(2), id: \.self) { id in
                             let name = FaceplateLayout.control(for: id)?.displayName ?? id.uppercased()
                             Text(name)
-                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                .font(AppFonts.font(size: 8.5, weight: .bold))
                                 .foregroundStyle(.black)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 2)
@@ -871,17 +871,17 @@ struct FaceplateView: View {
                                     .frame(width: 7, height: 7)
                                     .overlay(Circle().stroke(Color.white.opacity(0.45), lineWidth: 0.5))
                                 Text("LED: \(resolved.label)")
-                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .font(AppFonts.font(size: 9.5, weight: .semibold))
                                     .foregroundStyle(Color(white: 0.88))
                             }
                         }
                         if let oled = step.expectedOled {
                             HStack(spacing: 5) {
                                 Text("OLED")
-                                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                                    .font(AppFonts.font(size: 8, weight: .bold))
                                     .foregroundStyle(Color(white: 0.58))
                                 Text(oled.replacingOccurrences(of: "\n", with: " / "))
-                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .font(AppFonts.font(size: 9.5, weight: .semibold))
                                     .foregroundStyle(oledPhosphor)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
@@ -889,7 +889,7 @@ struct FaceplateView: View {
                         }
                         if let note = step.expectedText {
                             Text(note)
-                                .font(.system(size: 9.5))
+                                .font(AppFonts.font(size: 9.5))
                                 .foregroundStyle(Color(white: 0.78))
                                 .lineLimit(2)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -910,12 +910,12 @@ struct FaceplateView: View {
                             HStack(spacing: 5) {
                                 if step.completed {
                                     Image(systemName: "checkmark.circle.fill")
-                                        .font(.system(size: 9))
+                                        .font(AppFonts.font(size: 9))
                                         .foregroundStyle(modeGreen)
                                         .frame(width: 12)
                                 } else {
                                     Text("\(step.index)")
-                                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                        .font(AppFonts.font(size: 8.5, weight: .bold))
                                         .foregroundStyle(isCurrent ? .black : Color(white: 0.62))
                                         .frame(width: 12, height: 12)
                                         .background(
@@ -924,7 +924,7 @@ struct FaceplateView: View {
                                         )
                                 }
                                 Text(step.instruction)
-                                    .font(.system(size: 9.5, weight: isCurrent ? .semibold : .regular))
+                                    .font(AppFonts.font(size: 9.5, weight: isCurrent ? .semibold : .regular))
                                     .foregroundStyle(
                                         step.completed
                                             ? Color(white: 0.52)
@@ -952,13 +952,13 @@ struct FaceplateView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 5) {
                     Text("DEVICE STATE")
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(AppFonts.font(size: 9.5, weight: .bold))
                         .foregroundStyle(Color(white: 0.66))
                         .tracking(0.6)
                     Spacer()
                     if model.calibrationPhase != .idle {
                         Text("CAL")
-                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .font(AppFonts.font(size: 8.5, weight: .bold))
                             .foregroundStyle(.black)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
@@ -967,7 +967,7 @@ struct FaceplateView: View {
                     }
                     if let chord = model.currentChord {
                         Text(chord.symbol)
-                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .font(AppFonts.font(size: 8.5, weight: .bold))
                             .foregroundStyle(.black)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
@@ -976,7 +976,7 @@ struct FaceplateView: View {
                     }
                     if model.heldControls.contains("shift") {
                         Text("SHIFT")
-                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .font(AppFonts.font(size: 8.5, weight: .bold))
                             .foregroundStyle(.black)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
@@ -1018,12 +1018,12 @@ struct FaceplateView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Text("LIVE EVENTS")
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(AppFonts.font(size: 9.5, weight: .bold))
                         .foregroundStyle(Color(white: 0.66))
                         .tracking(0.6)
                     Spacer()
                     Text(model.events.first.map { "#\($0.seq)" } ?? "QUIET")
-                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        .font(AppFonts.font(size: 9, weight: .semibold))
                         .foregroundStyle(Color(white: 0.68))
                 }
 
@@ -1031,19 +1031,19 @@ struct FaceplateView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         if model.events.isEmpty {
                             Text("Listening for MIDI & SysEx")
-                                .font(.system(size: 9.5, design: .monospaced))
+                                .font(AppFonts.font(size: 9.5))
                                 .foregroundStyle(Color(white: 0.70))
                                 .lineLimit(1)
                         } else {
                             ForEach(Array(model.events.prefix(16).enumerated()), id: \.element.id) { index, event in
                                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                                     Text(event.source)
-                                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                        .font(AppFonts.font(size: 9, weight: .bold))
                                         .foregroundStyle(sourceTint(event.source))
                                         .frame(width: 34, alignment: .leading)
                                         .lineLimit(1)
                                     Text(event.message)
-                                        .font(.system(size: 9.5, design: .monospaced))
+                                        .font(AppFonts.font(size: 9.5))
                                         .foregroundStyle(index == 0 ? Color.white : Color(white: max(0.56, 0.82 - Double(index) * 0.03)))
                                         .lineLimit(1)
                                         .truncationMode(.tail)
@@ -1065,11 +1065,11 @@ struct FaceplateView: View {
                     .fill(statusColor)
                     .frame(width: 5, height: 5)
                 Text(model.ownership.badgeLabel)
-                    .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                    .font(AppFonts.font(size: 8.5, weight: .semibold))
                     .foregroundStyle(model.ownership == .offline ? Color(white: 0.60) : statusColor)
                 Spacer(minLength: 4)
                 Text(resources.formattedReadout)
-                    .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                    .font(AppFonts.font(size: 8.5, weight: .medium))
                     .foregroundStyle(Color(white: 0.58))
                     .lineLimit(1)
             }
@@ -1084,11 +1084,11 @@ struct FaceplateView: View {
     private func telemetryCell(label: String, value: String, tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 1.5) {
             Text(label)
-                .font(.system(size: 8, weight: .bold))
+                .font(AppFonts.font(size: 8, weight: .bold))
                 .foregroundStyle(Color(white: 0.58))
                 .tracking(0.4)
             Text(value)
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .font(AppFonts.font(size: 10, weight: .bold))
                 .foregroundStyle(tint)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)

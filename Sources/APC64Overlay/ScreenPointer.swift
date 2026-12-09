@@ -326,16 +326,7 @@ struct PointerLayout: Equatable {
     static let ringPulse: CGFloat = 1.18
     /// Outer radius of a fully pulsed ring including its halo; arrows and labels stay outside it.
     static let ringExtent: CGFloat = ringRadius * ringPulse + 5
-    static let labelFont: NSFont = {
-        let size: CGFloat = 16
-        let manager = NSFontManager.shared
-        let family = manager.availableFontFamilies.first { $0 == "Maple Mono" }
-            ?? manager.availableFontFamilies.first { $0.hasPrefix("Maple Mono") }
-        if let family, let font = manager.font(withFamily: family, traits: [], weight: 9, size: size) {
-            return font
-        }
-        return NSFont.monospacedSystemFont(ofSize: size, weight: .bold)
-    }()
+    static let labelFont = AppFonts.nsFont(size: 16, weight: .bold)
     static let labelPadding = CGSize(width: 12, height: 8)
     static let labelMaxWidth: CGFloat = 360
 

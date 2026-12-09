@@ -371,11 +371,8 @@ struct ManualPageView: View {
     let pageCount: Int
     var onClose: () -> Void = {}
 
-    /// Header text: the label font's family at a compact size and regular weight.
-    static let headerFont: NSFont = NSFontManager.shared.convert(
-        NSFontManager.shared.convert(PointerLayout.labelFont, toSize: 12),
-        toNotHaveTrait: .boldFontMask
-    )
+    /// Compact, regular-weight header text.
+    static let headerFont = AppFonts.nsFont(size: 12)
 
     var body: some View {
         VStack(spacing: 0) {
