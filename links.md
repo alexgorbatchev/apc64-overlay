@@ -1,0 +1,3 @@
+- https://github.com/esazhin/apc64-control/
+- https://github.com/DanimanX/ReplicantSynthDesktop
+- https://github.com/DanimanX/FreeAPC64
