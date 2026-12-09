@@ -4,7 +4,7 @@ import XCTest
 final class APC64OverlayTests: XCTestCase {
     func testNeutralDefaultAndAllVisibleControlIDsValidate() {
         XCTAssertEqual(Target().id, "none")
-        XCTAssertTrue(ControlID.valid("step-seq")); XCTAssertTrue(ControlID.valid("play")); XCTAssertTrue(ControlID.valid("track:8")); XCTAssertTrue(ControlID.valid("pad:8,8")); XCTAssertFalse(ControlID.valid("pad:9,1")); XCTAssertTrue(ControlID.valid("scene:8")); XCTAssertTrue(ControlID.valid("strip:left:4")); XCTAssertTrue(ControlID.valid("track-control:8"))
+        XCTAssertTrue(ControlID.valid("step-seq")); XCTAssertTrue(ControlID.valid("play")); XCTAssertTrue(ControlID.valid("track:8")); XCTAssertTrue(ControlID.valid("pad:8,8")); XCTAssertFalse(ControlID.valid("pad:9,1")); XCTAssertTrue(ControlID.valid("scene:8")); XCTAssertFalse(ControlID.valid("scene:9")); XCTAssertTrue(ControlID.valid("strip:left:4")); XCTAssertTrue(ControlID.valid("strip:right:4")); XCTAssertFalse(ControlID.valid("strip:left:5")); XCTAssertFalse(ControlID.valid("strip:right:0")); XCTAssertTrue(ControlID.valid("track-control:8")); XCTAssertFalse(ControlID.valid("track-control:9"))
         XCTAssertEqual(FaceplateLayout.pad(0, 0), CGPoint(x: 156, y: 64)); XCTAssertEqual(FaceplateLayout.pad(7, 7).x, 413.6, accuracy: 0.001); XCTAssertEqual(FaceplateLayout.pad(7, 7).y, 321.6, accuracy: 0.001)
     }
     @MainActor func testHighlightResetsFeedbackAndStatusExposesIt() {

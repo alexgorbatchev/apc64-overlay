@@ -17,7 +17,7 @@ struct FaceplateView: View {
                 schematic
                 VStack(alignment: .leading, spacing: 6) {
                     Text("NEXT CONTROL").font(.caption2).foregroundStyle(.secondary)
-                    Text(model.target.instruction).font(.headline).foregroundStyle(model.target.id == "none" ? .white : .orange).lineLimit(3).minimumScaleFactor(0.72)
+                    Text(model.target.instruction).font(.headline).foregroundStyle(model.target.id == "none" ? .white : .orange).lineLimit(3).minimumScaleFactor(0.72).fixedSize(horizontal: false, vertical: true).frame(minHeight: 48, alignment: .topLeading)
                     Divider()
                     Text("LIVE FEEDBACK").font(.caption2).foregroundStyle(.secondary)
                     Text(model.feedback)
@@ -32,11 +32,14 @@ struct FaceplateView: View {
     private var schematic: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 12).fill(Color(red: 0.08, green: 0.09, blue: 0.1)).overlay(RoundedRectangle(cornerRadius: 12).stroke(.gray.opacity(0.45)))
-            ForEach(0..<8, id: \.self) { index in
-                AnchoredCell(id: "strip:left:\(index + 1)", label: "", center: CGPoint(x: index % 2 == 0 ? 26 : 74, y: index < 4 ? 116 : 270), size: CGSize(width: 25, height: 124), model: model, fill: Color(red: 0.14, green: 0.16, blue: 0.18))
-                AnchoredCell(id: "strip:right:\(index + 1)", label: "", center: CGPoint(x: index % 2 == 0 ? 495 : 542, y: index < 4 ? 116 : 270), size: CGSize(width: 25, height: 124), model: model, fill: Color(red: 0.14, green: 0.16, blue: 0.18))
+            ForEach(0..<4, id: \.self) { index in
+                let row = index < 2 ? 116 : 270
+                let column = index % 2 == 0 ? 26 : 74
+                let rightColumn = index % 2 == 0 ? 495 : 542
+                AnchoredCell(id: "strip:left:\(index + 1)", label: "", center: CGPoint(x: column, y: row), size: CGSize(width: 25, height: 124), model: model, fill: Color(red: 0.14, green: 0.16, blue: 0.18))
+                AnchoredCell(id: "strip:right:\(index + 1)", label: "", center: CGPoint(x: rightColumn, y: row), size: CGSize(width: 25, height: 124), model: model, fill: Color(red: 0.14, green: 0.16, blue: 0.18))
             }
-            let modeLabels = ["SESSION", "NOTE", "CHORD", "STEP", "PROJECT", "CUSTOM"]
+            let modeLabels = ["SESSION", "NOTE", "CHORD", "STEP SEQ", "PROJECT", "CUSTOM"]
             ForEach(0..<6, id: \.self) { i in AnchoredCell(id: ControlID.modes[i], label: modeLabels[i], center: CGPoint(x: 151 + 31 * i, y: 27), size: CGSize(width: 29, height: 22), model: model) }
             ForEach(Array(zip(["play", "stop", "record"], ["PLAY", "STOP", "REC"])), id: \.0) { item in AnchoredCell(id: item.0, label: item.1, center: CGPoint(x: item.0 == "play" ? 355 : item.0 == "stop" ? 386 : 416, y: 27), size: CGSize(width: 28, height: 22), model: model) }
             ForEach(0..<8, id: \.self) { i in AnchoredCell(id: "scene:\(i + 1)", label: "S\(i + 1)", center: CGPoint(x: 453, y: 64 + 36.8 * CGFloat(i)), size: CGSize(width: 25, height: 20), model: model) }
@@ -57,5 +60,6 @@ struct FaceplateView: View {
 struct AnchoredCell: View {
     let id: String; let label: String; let center: CGPoint; let size: CGSize; @ObservedObject var model: OverlayModel; var fill: Color = Color(red: 0.14, green: 0.16, blue: 0.18)
     var selected: Bool { model.target.id == id }
-    var body: some View { ZStack { RoundedRectangle(cornerRadius: 3).fill(selected ? .orange : fill).overlay(RoundedRectangle(cornerRadius: 3).stroke(selected ? .yellow : .gray.opacity(0.55), lineWidth: selected ? 2 : 1)); Text(label).font(.system(size: label.count > 8 ? 5 : 7, weight: .bold)).lineLimit(1).minimumScaleFactor(0.55).multilineTextAlignment(.center).foregroundStyle(selected ? .black : .white); if selected { Text("← NEXT").font(.system(size: 8, weight: .black)).foregroundStyle(.black).padding(.horizontal, 3).background(Color.yellow).clipShape(RoundedRectangle(cornerRadius: 3)).offset(x: size.width / 2 + 22) } }.frame(width: size.width, height: size.height).position(center).zIndex(selected ? 10 : 0) }
+    var pointerIsAbove: Bool { center.y <= 30 }
+    var body: some View { ZStack { RoundedRectangle(cornerRadius: 3).fill(fill).overlay(RoundedRectangle(cornerRadius: 3).stroke(selected ? .yellow : .gray.opacity(0.55), lineWidth: selected ? 2 : 1)); Text(label).font(.system(size: label.count > 8 ? 5 : 7, weight: .bold)).lineLimit(label == "STEP SEQ" || label == "CHANNEL STRIP" ? 2 : 1).minimumScaleFactor(0.55).multilineTextAlignment(.center).foregroundStyle(.white); if selected { Text(pointerIsAbove ? "↓" : "←").font(.system(size: 12, weight: .black)).foregroundStyle(.black).frame(width: 18, height: 18).background(Color.yellow).clipShape(RoundedRectangle(cornerRadius: 3)).offset(x: pointerIsAbove ? 0 : size.width / 2 + 14, y: pointerIsAbove ? -(size.height / 2 + 13) : 0) } }.frame(width: size.width, height: size.height).position(center).zIndex(selected ? 10 : 0) }
 }
