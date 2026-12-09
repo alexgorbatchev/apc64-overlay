@@ -235,6 +235,48 @@ final class APC64OverlayTests: XCTestCase {
     }
 
     @MainActor
+    func testTutorSequenceParsingCombosExpectationsAndAutoAdvance() {
+        let model = OverlayModel(startServices: false, autoClaimDAW: true)
+        let json = """
+        {"title":"Step Seq Kick","autoAdvance":true,"steps":[{"instruction":"Press Step Seq","controls":["step-seq"],"expectedOled":"STEP SEQ"},{"instruction":"Hold Shift and press Quantize","hold":["shift"],"controls":["quantize"],"expectedOled":"RECORD QUANT"},{"instruction":"Tap Pad 1,1 for kick","controls":["pad:1,1"],"expectedColor":"red","expectedOled":"STEP 1 KICK","expectedText":"Pad turns red and triggers kick"}]}
+        """
+        let loadRes = model.handle("sequence \(json)")
+        XCTAssertTrue(loadRes.text().contains("\"totalSteps\":3"))
+        XCTAssertEqual(model.sequence?.currentIndex, 0)
+        XCTAssertEqual(model.activeExpectedOled, "STEP SEQ")
+
+        // Step 1 auto-advances when hardware reports Step Seq mode
+        model.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .padModeReport(.stepSeq)))
+        XCTAssertEqual(model.sequence?.steps[0].observed, true)
+        XCTAssertEqual(model.sequence?.steps[0].completed, true)
+        XCTAssertEqual(model.sequence?.currentIndex, 1)
+        XCTAssertEqual(model.activeHoldControls, ["shift"])
+        XCTAssertEqual(model.activePrimaryControls, ["quantize"])
+
+        // Pressing quantize WITHOUT holding shift does NOT satisfy combo step 2
+        model.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .controlPress(controlID: "quantize", velocity: 127)))
+        XCTAssertEqual(model.sequence?.currentIndex, 1)
+
+        // Holding shift + pressing quantize satisfies combo step 2 and auto-advances to step 3
+        model.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .controlPress(controlID: "shift", velocity: 127)))
+        model.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .controlPress(controlID: "quantize", velocity: 127)))
+        XCTAssertEqual(model.sequence?.currentIndex, 2)
+        XCTAssertEqual(model.activeExpectedColor, "red")
+        XCTAssertEqual(model.activeExpectedText, "Pad turns red and triggers kick")
+
+        // Manual navigation: prev, step, next, clear
+        XCTAssertTrue(model.handle("prev").text().contains("\"currentStep\":2"))
+        XCTAssertTrue(model.handle("step 3").text().contains("\"currentStep\":3"))
+        XCTAssertTrue(model.handle("next").text().contains("\"finished\":true"))
+        XCTAssertTrue(model.handle("state").text().contains("\"sequence\""))
+        XCTAssertEqual(model.handle("clear").text(), "ok")
+        XCTAssertNil(model.sequence)
+
+        // Validation rejects unknown controls
+        XCTAssertTrue(model.handle("sequence {\"steps\":[{\"controls\":[\"bad-ctrl\"]}]}").text().hasPrefix("error:"))
+    }
+
+    @MainActor
     func testResourceMonitorReadsLocalProcessStats() {
         let monitor = AppResourceMonitor(autoStart: false)
         monitor.sample()
@@ -254,7 +296,7 @@ final class APC64OverlayTests: XCTestCase {
         _ = NSApplication.shared
         let resources = AppResourceMonitor(autoStart: false)
 
-        func render(_ name: String, model: OverlayModel, size: NSSize = NSSize(width: 938, height: 544), alignment: Bool = false) throws {
+        func render(_ name: String, model: OverlayModel, size: NSSize = NSSize(width: 952, height: 506), alignment: Bool = false) throws {
             let view = FaceplateView(model: model, resources: resources, showAlignmentOverlay: alignment)
             let hosting = NSHostingView(rootView: view)
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -284,34 +326,34 @@ final class APC64OverlayTests: XCTestCase {
             try data.write(to: outputURL.appendingPathComponent(name))
         }
 
-        // 1. Offline neutral HUD
+        // 1. Offline neutral HUD (headerless, close top-right of sidebar, CPU/RAM footer)
         let offlineModel = OverlayModel(startServices: false, autoClaimDAW: true)
-        try render("01-offline-neutral.png", model: offlineModel)
+        try render("01-idle-no-header.png", model: offlineModel)
 
-        // 2. Active DAW Host HUD with live telemetry, active mode, held control, strip levels, and tutor target
-        let liveModel = OverlayModel(startServices: false, autoClaimDAW: true)
-        liveModel.transport = MockAPC64Transport()
-        liveModel.updatePorts(
+        // 2. Active sequence on Combo Step 2 (HOLD SHIFT + QUANTIZE + expected OLED)
+        let seqModel = OverlayModel(startServices: false, autoClaimDAW: true)
+        seqModel.transport = MockAPC64Transport()
+        seqModel.updatePorts(
             sources: ["APC64 DAW", "APC64 Notes", "APC64 MIDI", "APC64 Custom"],
             destinations: ["APC64 DAW", "APC64 Notes", "APC64 MIDI", "APC64 Custom"]
         )
-        liveModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .identityReply(APC64Identity(firmware: "1.2.1.6", serial: "SN001"))))
-        liveModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .padModeReport(.stepSeq)))
-        liveModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .stripValue(stripIndex: 1, controlID: "strip:left:1", value14Bit: 11800)))
-        liveModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .stripValue(stripIndex: 2, controlID: "strip:left:2", value14Bit: 6400)))
-        liveModel.ingest(MIDIIncoming(source: "APC64 Notes", isDAWPort: false, message: .noteOn(channel: 1, note: 60, velocity: 112)))
-        liveModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .encoderTurn(delta: 1)))
-        liveModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .controlPress(controlID: "shift", velocity: 127)))
-        liveModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .controlPress(controlID: "play", velocity: 127)))
-        _ = liveModel.handle("highlight pad:3,6 Add the snare on beat 2")
-        try render("02-daw-host-live.png", model: liveModel)
+        seqModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .identityReply(APC64Identity(firmware: "1.2.1.6", serial: "SN001"))))
+        seqModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .padModeReport(.stepSeq)))
+        seqModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .stripValue(stripIndex: 1, controlID: "strip:left:1", value14Bit: 11800)))
+        seqModel.ingest(MIDIIncoming(source: "APC64 Notes", isDAWPort: false, message: .noteOn(channel: 1, note: 60, velocity: 112)))
 
-        // 3. Compact resized HUD
-        try render("03-compact-live.png", model: liveModel, size: NSSize(width: 798, height: 452))
+        let seqJSON = """
+        {"title":"Step Seq Beat","steps":[{"instruction":"Press Step Seq","controls":["step-seq"],"expectedOled":"STEP SEQ"},{"instruction":"Hold Shift and press Quantize","hold":["shift"],"controls":["quantize"],"expectedOled":"RECORD QUANT","expectedText":"Quantize menu opens on display"},{"instruction":"Tap Pad 1,1 to add kick","controls":["pad:1,1"],"expectedColor":"red","expectedOled":"STEP 1 KICK","expectedText":"Pad turns red and plays kick"},{"instruction":"Press Play to audition loop","controls":["play"],"expectedColor":"green","expectedOled":"PLAYING 120"}]}
+        """
+        _ = seqModel.handle("sequence \(seqJSON)")
+        _ = seqModel.handle("step 2")
+        try render("02-sequence-combo-oled.png", model: seqModel)
 
-        // 4. Passive mode HUD
-        _ = liveModel.handle("release")
-        _ = liveModel.handle("highlight track:4 Select Track 4 (1 BAR)")
-        try render("04-passive-mode.png", model: liveModel)
+        // 3. Sequence Step 3 (Pad expected color red + OLED preview)
+        _ = seqModel.handle("next")
+        try render("03-sequence-pad-color.png", model: seqModel)
+
+        // 4. Compact resized window (810 x 418)
+        try render("04-compact-sequence.png", model: seqModel, size: NSSize(width: 810, height: 418))
     }
 }

@@ -31,8 +31,12 @@ The required independent recipes are `just setup` and `just run`; `just test` an
 While running, the app listens on a user-private Unix socket at `~/Library/Application Support/APC64Overlay/runtime/control.sock`. The executable is also the CLI client:
 
 ```sh
-# HUD guidance & state inspection
+# HUD guidance, multi-step sequences & state inspection
 apc64-overlay highlight pad:3,6 "Add the snare on beat 2"
+apc64-overlay sequence '{"title":"Step Seq Beat","steps":[{"instruction":"Press Step Seq","controls":["step-seq"],"expectedOled":"STEP SEQ"},{"instruction":"Hold Shift and press Quantize","hold":["shift"],"controls":["quantize"],"expectedOled":"RECORD QUANT"},{"instruction":"Tap Pad 1,1 for kick","controls":["pad:1,1"],"expectedColor":"red","expectedOled":"STEP 1 KICK","expectedText":"Pad turns red and plays kick"}]}'
+apc64-overlay next
+apc64-overlay prev
+apc64-overlay step 2
 apc64-overlay clear
 apc64-overlay target
 apc64-overlay state

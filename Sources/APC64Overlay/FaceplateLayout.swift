@@ -376,8 +376,10 @@ struct FaceplateView: View {
     var showAlignmentOverlay: Bool = false
 
     private let accentYellow = Color(red: 1.0, green: 0.84, blue: 0.08)
+    private let holdOrange = Color(red: 1.0, green: 0.54, blue: 0.12)
     private let liveCyan = Color(red: 0.16, green: 0.84, blue: 0.98)
     private let modeGreen = Color(red: 0.24, green: 0.85, blue: 0.48)
+    private let oledPhosphor = Color(red: 0.78, green: 0.95, blue: 1.0)
     private let surfaceBG = Color(red: 0.075, green: 0.082, blue: 0.098)
     private let panelBG = Color(red: 0.105, green: 0.115, blue: 0.135)
     private let borderSubtle = Color.white.opacity(0.11)
@@ -393,14 +395,11 @@ struct FaceplateView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            headerBar
-            HStack(alignment: .center, spacing: 14) {
-                hardwareCanvas
-                sidebar
-            }
+        HStack(alignment: .center, spacing: 12) {
+            hardwareCanvas
+            sidebar
         }
-        .padding(14)
+        .padding(12)
         .background(surfaceBG)
         .foregroundStyle(.white)
     }
@@ -413,57 +412,14 @@ struct FaceplateView: View {
         }
     }
 
-    private var headerBar: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Text("APC64 OVERLAY")
-                    .font(.system(size: 13, weight: .black, design: .rounded))
-                    .tracking(0.5)
-
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(statusColor)
-                        .frame(width: 6, height: 6)
-                    Text("\(model.ownership.badgeLabel) · \(model.sourceCount) PORT\(model.sourceCount == 1 ? "" : "S")")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(model.ownership == .offline ? Color(white: 0.72) : statusColor)
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(Color.white.opacity(0.06), in: Capsule())
-                .overlay(Capsule().stroke(borderSubtle, lineWidth: 1))
-            }
-
-            Spacer(minLength: 12)
-
-            Text(resources.formattedReadout)
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(Color(white: 0.66))
-                .lineLimit(1)
-                .frame(minWidth: 170, alignment: .trailing)
-
-            Button {
-                model.shutdown()
-                NSApp.terminate(nil)
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color(white: 0.76))
-                    .frame(width: 22, height: 22)
-                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(borderSubtle, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-            .help("Quit APC64 Overlay")
-            .accessibilityLabel("Quit APC64 Overlay")
-        }
-    }
-
     private var hardwareCanvas: some View {
         GeometryReader { proxy in
             let scaleX = proxy.size.width / FaceplateLayout.canvasSize.width
             let scaleY = proxy.size.height / FaceplateLayout.canvasSize.height
             let scale = min(scaleX, scaleY)
+            let holdSet = Set(model.activeHoldControls)
+            let primaryList = model.activePrimaryControls
+            let primarySet = Set(primaryList)
 
             ZStack(alignment: .topLeading) {
                 if let nsImage = FaceplateAssets.faceplateImage {
@@ -476,6 +432,24 @@ struct FaceplateView: View {
                     RoundedRectangle(cornerRadius: 8)
                         .fill(Color(red: 0.08, green: 0.09, blue: 0.11))
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(borderSubtle))
+                }
+
+                // Live or expected OLED screen readout rendered directly inside the hardware OLED glass
+                if let oledControl = FaceplateLayout.control(for: "oled"),
+                   let previewLines = oledDisplayPreviewLines, !previewLines.isEmpty {
+                    let scaled = scaleRect(oledControl.rect, by: scale)
+                    VStack(spacing: 1) {
+                        ForEach(Array(previewLines.prefix(2).enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.system(size: max(5.5, 4.6 * scale), weight: .bold, design: .monospaced))
+                                .foregroundStyle(oledPhosphor)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.55)
+                        }
+                    }
+                    .padding(.horizontal, 2 * scale)
+                    .frame(width: scaled.width, height: scaled.height)
+                    .position(x: scaled.midX, y: scaled.midY)
                 }
 
                 // Live touch strip levels
@@ -493,9 +467,10 @@ struct FaceplateView: View {
                     }
                 }
 
-                // Active hardware mode indicator (subtle green rim unless it is the yellow tutor target)
+                // Active hardware mode indicator (subtle green rim unless highlighted by tutor)
                 if let modeID = model.deviceMode?.controlID,
-                   modeID != model.target.id,
+                   !primarySet.contains(modeID),
+                   !holdSet.contains(modeID),
                    let modeControl = FaceplateLayout.control(for: modeID) {
                     let scaled = scaleRect(modeControl.rect, by: scale)
                     ControlOutlineShape(kind: modeControl.shape, scale: scale)
@@ -537,8 +512,24 @@ struct FaceplateView: View {
                     }
                 }
 
-                if let active = FaceplateLayout.control(for: model.target.id) {
-                    activeHighlight(for: active, scale: scale, bounds: proxy.size)
+                // Combo HOLD controls (orange outline + HOLD pill)
+                ForEach(model.activeHoldControls, id: \.self) { holdID in
+                    if let control = FaceplateLayout.control(for: holdID) {
+                        holdHighlight(for: control, scale: scale, bounds: proxy.size)
+                    }
+                }
+
+                // Primary target controls (yellow outline + pointer + optional expected color dot)
+                ForEach(Array(primaryList.enumerated()), id: \.element) { idx, controlID in
+                    if let control = FaceplateLayout.control(for: controlID) {
+                        activeHighlight(
+                            for: control,
+                            scale: scale,
+                            bounds: proxy.size,
+                            showPointer: idx == 0 || primaryList.count <= 2,
+                            expectedColorRaw: model.activeExpectedColor
+                        )
+                    }
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
@@ -547,8 +538,59 @@ struct FaceplateView: View {
         .frame(minWidth: 520, idealWidth: 660, maxWidth: .infinity)
     }
 
+    private var oledDisplayPreviewLines: [String]? {
+        if let expected = model.activeExpectedOled, !expected.isEmpty {
+            return expected.split(separator: "\n").map(String.init)
+        }
+        if !model.oledLines.isEmpty {
+            return model.oledLines.sorted(by: { $0.key < $1.key }).map(\.value)
+        }
+        return nil
+    }
+
     @ViewBuilder
-    private func activeHighlight(for control: ControlGeometry, scale: CGFloat, bounds: CGSize) -> some View {
+    private func holdHighlight(for control: ControlGeometry, scale: CGFloat, bounds: CGSize) -> some View {
+        let scaled = scaleRect(control.rect, by: scale)
+        let badgeSize = CGSize(width: max(28, min(36, 26 * scale)), height: max(12, min(15, 11.5 * scale)))
+        let badgeCenter = pointerCenter(
+            for: scaled,
+            side: control.pointerSide,
+            badgeSize: badgeSize,
+            gap: 3.0 * scale,
+            bounds: bounds
+        )
+
+        ZStack {
+            ControlOutlineShape(kind: control.shape, scale: scale)
+                .fill(holdOrange.opacity(0.10))
+                .overlay(
+                    ControlOutlineShape(kind: control.shape, scale: scale)
+                        .stroke(holdOrange, lineWidth: max(2.0, 1.8 * scale))
+                )
+                .shadow(color: holdOrange.opacity(0.70), radius: 5, x: 0, y: 0)
+                .frame(width: scaled.width, height: scaled.height)
+                .position(x: scaled.midX, y: scaled.midY)
+
+            Text("HOLD")
+                .font(.system(size: max(7.5, badgeSize.height * 0.62), weight: .black, design: .monospaced))
+                .foregroundStyle(.black)
+                .frame(width: badgeSize.width, height: badgeSize.height)
+                .background(holdOrange, in: RoundedRectangle(cornerRadius: 3.5))
+                .overlay(RoundedRectangle(cornerRadius: 3.5).stroke(Color.black.opacity(0.65), lineWidth: 1))
+                .shadow(color: .black.opacity(0.65), radius: 3, x: 0, y: 1)
+                .position(badgeCenter)
+        }
+        .zIndex(19)
+    }
+
+    @ViewBuilder
+    private func activeHighlight(
+        for control: ControlGeometry,
+        scale: CGFloat,
+        bounds: CGSize,
+        showPointer: Bool = true,
+        expectedColorRaw: String? = nil
+    ) -> some View {
         let scaled = scaleRect(control.rect, by: scale)
         let isTopRow = control.rect.minY < 25
         let isTrackSelect = control.id.hasPrefix("track:")
@@ -565,26 +607,31 @@ struct FaceplateView: View {
             gap: badgeGap,
             bounds: bounds
         )
+        let resolvedExpected = expectedColorRaw.map(ExpectedColorPalette.resolve)
+        let isPad = control.id.hasPrefix("pad:")
+        let fillTint = resolvedExpected.map { $0.color.opacity(isPad ? 0.58 : 0.16) } ?? accentYellow.opacity(isPad ? 0.16 : 0.10)
 
         ZStack {
             ControlOutlineShape(kind: control.shape, scale: scale)
-                .fill(accentYellow.opacity(0.15))
+                .fill(fillTint)
                 .overlay(
                     ControlOutlineShape(kind: control.shape, scale: scale)
                         .stroke(accentYellow, lineWidth: max(2.2, 2.0 * scale))
+                        .shadow(color: accentYellow.opacity(0.70), radius: 5, x: 0, y: 0)
                 )
-                .shadow(color: accentYellow.opacity(0.75), radius: 6, x: 0, y: 0)
                 .frame(width: scaled.width, height: scaled.height)
                 .position(x: scaled.midX, y: scaled.midY)
 
-            Text(control.pointerSide.symbol)
-                .font(.system(size: isTopRow ? max(8.5, badgeSize.height * 0.82) : max(9.5, badgeSize.height * 0.62), weight: .black))
-                .foregroundStyle(.black)
-                .frame(width: badgeSize.width, height: badgeSize.height)
-                .background(accentYellow, in: RoundedRectangle(cornerRadius: isTopRow ? 3 : 4))
-                .overlay(RoundedRectangle(cornerRadius: isTopRow ? 3 : 4).stroke(Color.black.opacity(0.65), lineWidth: 1))
-                .shadow(color: .black.opacity(0.65), radius: 3, x: 0, y: 1)
-                .position(badgeCenter)
+            if showPointer {
+                Text(control.pointerSide.symbol)
+                    .font(.system(size: isTopRow ? max(8.5, badgeSize.height * 0.82) : max(9.5, badgeSize.height * 0.62), weight: .black))
+                    .foregroundStyle(.black)
+                    .frame(width: badgeSize.width, height: badgeSize.height)
+                    .background(accentYellow, in: RoundedRectangle(cornerRadius: isTopRow ? 3 : 4))
+                    .overlay(RoundedRectangle(cornerRadius: isTopRow ? 3 : 4).stroke(Color.black.opacity(0.65), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.65), radius: 3, x: 0, y: 1)
+                    .position(badgeCenter)
+            }
         }
         .zIndex(20)
     }
@@ -626,52 +673,197 @@ struct FaceplateView: View {
 
     private var sidebar: some View {
         let activeControl = FaceplateLayout.control(for: model.target.id)
-        let isTargeted = activeControl != nil
+        let isTargeted = !model.activePrimaryControls.isEmpty || !model.activeHoldControls.isEmpty
+        let activeSequence = model.sequence
+        let currentStep = activeSequence?.currentStep
 
-        return VStack(alignment: .leading, spacing: 11) {
-            // 1. Tutor guidance target
-            VStack(alignment: .leading, spacing: 7) {
+        return VStack(alignment: .leading, spacing: 9) {
+            // 1. Top row: Sequence/Control header + Close button (top-right of sidebar)
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    Text("NEXT CONTROL")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Color(white: 0.66))
-                        .tracking(0.6)
-                        .layoutPriority(1)
+                    if let seq = activeSequence {
+                        Text("STEP \(seq.currentIndex + 1)/\(seq.steps.count)")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(accentYellow)
+                            .tracking(0.5)
+                            .layoutPriority(1)
+                    } else {
+                        Text("NEXT CONTROL")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Color(white: 0.66))
+                            .tracking(0.6)
+                            .layoutPriority(1)
+                    }
+
                     Spacer(minLength: 4)
-                    Text(activeControl?.displayName ?? "IDLE")
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(isTargeted ? .black : Color(white: 0.72))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            isTargeted ? accentYellow : Color.white.opacity(0.09),
-                            in: RoundedRectangle(cornerRadius: 4)
-                        )
-                        .lineLimit(1)
+
+                    if activeSequence == nil {
+                        Text(activeControl?.displayName ?? "IDLE")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(isTargeted ? .black : Color(white: 0.72))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                isTargeted ? accentYellow : Color.white.opacity(0.09),
+                                in: RoundedRectangle(cornerRadius: 4)
+                            )
+                            .lineLimit(1)
+                    }
+
+                    Button {
+                        model.shutdown()
+                        NSApp.terminate(nil)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(Color(white: 0.76))
+                            .frame(width: 20, height: 20)
+                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
+                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(borderSubtle, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Quit APC64 Overlay")
+                    .accessibilityLabel("Quit APC64 Overlay")
                 }
 
-                Text(model.target.instruction)
-                    .font(.system(size: 14.5, weight: .bold))
+                Text(currentStep?.instruction ?? model.target.instruction)
+                    .font(.system(size: 13.5, weight: .bold))
                     .foregroundStyle(isTargeted ? accentYellow : .white)
                     .lineLimit(3)
                     .minimumScaleFactor(0.82)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(minHeight: 22, alignment: .topLeading)
+
+                // Combo chips (e.g. HOLD SHIFT + PRESS QUANTIZE)
+                if let step = currentStep, (!step.hold.isEmpty || step.controls.count > 1) {
+                    HStack(spacing: 4) {
+                        ForEach(step.hold, id: \.self) { id in
+                            let name = FaceplateLayout.control(for: id)?.displayName ?? id.uppercased()
+                            Text("HOLD \(name)")
+                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(holdOrange, in: RoundedRectangle(cornerRadius: 3.5))
+                                .lineLimit(1)
+                        }
+                        if !step.hold.isEmpty && !step.controls.isEmpty {
+                            Text("+")
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(Color(white: 0.7))
+                        }
+                        ForEach(step.controls.prefix(2), id: \.self) { id in
+                            let name = FaceplateLayout.control(for: id)?.displayName ?? id.uppercased()
+                            Text(name)
+                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(accentYellow, in: RoundedRectangle(cornerRadius: 3.5))
+                                .lineLimit(1)
+                        }
+                    }
+                }
+
+                // Expected hardware outcome (color, OLED readout, note)
+                if let step = currentStep,
+                   step.expectedColor != nil || step.expectedOled != nil || step.expectedText != nil {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let rawColor = step.expectedColor {
+                            let resolved = ExpectedColorPalette.resolve(rawColor)
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(resolved.color)
+                                    .frame(width: 7, height: 7)
+                                    .overlay(Circle().stroke(Color.white.opacity(0.45), lineWidth: 0.5))
+                                Text("LED: \(resolved.label)")
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color(white: 0.88))
+                            }
+                        }
+                        if let oled = step.expectedOled {
+                            HStack(spacing: 5) {
+                                Text("OLED")
+                                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(Color(white: 0.58))
+                                Text(oled.replacingOccurrences(of: "\n", with: " / "))
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(oledPhosphor)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                        }
+                        if let note = step.expectedText {
+                            Text(note)
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(Color(white: 0.78))
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 5)
+                    .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 5))
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(borderSubtle, lineWidth: 1))
+                }
+
+                // Multi-step sequence list
+                if let seq = activeSequence, seq.steps.count > 1 {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(seq.steps) { step in
+                            let isCurrent = (step.index - 1) == seq.currentIndex
+                            HStack(spacing: 5) {
+                                if step.completed {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(modeGreen)
+                                        .frame(width: 12)
+                                } else {
+                                    Text("\(step.index)")
+                                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(isCurrent ? .black : Color(white: 0.62))
+                                        .frame(width: 12, height: 12)
+                                        .background(
+                                            isCurrent ? accentYellow : Color.white.opacity(0.08),
+                                            in: Circle()
+                                        )
+                                }
+                                Text(step.instruction)
+                                    .font(.system(size: 9.5, weight: isCurrent ? .semibold : .regular))
+                                    .foregroundStyle(
+                                        step.completed
+                                            ? Color(white: 0.52)
+                                            : (isCurrent ? Color.white : Color(white: 0.68))
+                                    )
+                                    .strikethrough(step.completed, color: Color(white: 0.45))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2.5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                isCurrent ? Color.white.opacity(0.07) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 4)
+                            )
+                        }
+                    }
+                }
             }
 
             Divider().overlay(borderSubtle)
 
             // 2. Live hardware & proxy state
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Text("DEVICE STATE")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(Color(white: 0.66))
                         .tracking(0.6)
                     Spacer()
                     if model.heldControls.contains("shift") {
                         Text("SHIFT")
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                             .foregroundStyle(.black)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
@@ -679,8 +871,8 @@ struct FaceplateView: View {
                     }
                 }
 
-                VStack(spacing: 5) {
-                    HStack(spacing: 6) {
+                VStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         telemetryCell(
                             label: "MODE",
                             value: model.deviceMode?.displayName ?? "—",
@@ -692,7 +884,7 @@ struct FaceplateView: View {
                             tint: statusColor
                         )
                     }
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         telemetryCell(
                             label: "PORTS",
                             value: "\(model.sourceCount) IN · \(model.destinationCount) OUT",
@@ -709,36 +901,36 @@ struct FaceplateView: View {
 
             Divider().overlay(borderSubtle)
 
-            // 3. Live decoded event stream (hands-free telemetry)
-            VStack(alignment: .leading, spacing: 7) {
+            // 3. Live decoded event stream
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Text("LIVE EVENTS")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(Color(white: 0.66))
                         .tracking(0.6)
                     Spacer()
                     Text(model.events.first.map { "#\($0.seq)" } ?? "QUIET")
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
                         .foregroundStyle(Color(white: 0.68))
                 }
 
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 4) {
                         if model.events.isEmpty {
-                            Text("Listening for APC64 MIDI & SysEx")
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(Color(white: 0.72))
-                                .fixedSize(horizontal: false, vertical: true)
+                            Text("Listening for MIDI & SysEx")
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(Color(white: 0.70))
+                                .lineLimit(1)
                         } else {
                             ForEach(Array(model.events.prefix(16).enumerated()), id: \.element.id) { index, event in
                                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                                     Text(event.source)
-                                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                        .font(.system(size: 9, weight: .bold, design: .monospaced))
                                         .foregroundStyle(sourceTint(event.source))
-                                        .frame(width: 36, alignment: .leading)
+                                        .frame(width: 34, alignment: .leading)
                                         .lineLimit(1)
                                     Text(event.message)
-                                        .font(.system(size: 10, design: .monospaced))
+                                        .font(.system(size: 9.5, design: .monospaced))
                                         .foregroundStyle(index == 0 ? Color.white : Color(white: max(0.56, 0.82 - Double(index) * 0.03)))
                                         .lineLimit(1)
                                         .truncationMode(.tail)
@@ -749,32 +941,48 @@ struct FaceplateView: View {
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(8)
+                .padding(7)
                 .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(borderSubtle, lineWidth: 1))
             }
+
+            // 4. Compact footer: live connection dot + local App CPU/RAM
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(statusColor)
+                    .frame(width: 5, height: 5)
+                Text(model.ownership.badgeLabel)
+                    .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(model.ownership == .offline ? Color(white: 0.60) : statusColor)
+                Spacer(minLength: 4)
+                Text(resources.formattedReadout)
+                    .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Color(white: 0.58))
+                    .lineLimit(1)
+            }
+            .padding(.top, 1)
         }
-        .padding(12)
-        .frame(width: 236, alignment: .leading)
+        .padding(10)
+        .frame(width: 256, alignment: .leading)
         .background(panelBG, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(borderSubtle, lineWidth: 1))
     }
 
     private func telemetryCell(label: String, value: String, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 1.5) {
             Text(label)
-                .font(.system(size: 8.5, weight: .bold))
+                .font(.system(size: 8, weight: .bold))
                 .foregroundStyle(Color(white: 0.58))
                 .tracking(0.4)
             Text(value)
-                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
                 .foregroundStyle(tint)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
         .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 5))
         .overlay(RoundedRectangle(cornerRadius: 5).stroke(borderSubtle, lineWidth: 1))
     }

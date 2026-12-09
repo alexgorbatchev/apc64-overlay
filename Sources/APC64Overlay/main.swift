@@ -97,6 +97,10 @@ enum ControlID {
 
 enum Command: Equatable {
     case highlight(String, String?)
+    case sequence(TutorSequence)
+    case step(Int)
+    case nextStep
+    case prevStep
     case clear
     case target
     case state
@@ -134,6 +138,20 @@ enum Command: Equatable {
                 return .failure(CmdError("usage: highlight <control-id> [instruction]"))
             }
             return .success(.highlight(id, args.count > 1 ? args[1] : nil))
+        case "sequence":
+            switch TutorSequence.parse(jsonString: rest) {
+            case .success(let seq): return .success(.sequence(seq))
+            case .failure(let err): return .failure(err)
+            }
+        case "step":
+            guard let idx = Int(rest), idx >= 1 else {
+                return .failure(CmdError("usage: step <1-based-index>"))
+            }
+            return .success(.step(idx))
+        case "next":
+            return .success(.nextStep)
+        case "prev":
+            return .success(.prevStep)
         case "clear":
             return .success(.clear)
         case "target":
@@ -282,6 +300,7 @@ extension MIDIObserver: APC64Transport {}
 @MainActor
 final class OverlayModel: ObservableObject {
     @Published private(set) var target = Target()
+    @Published private(set) var sequence: TutorSequence?
     @Published private(set) var ownership: ProxyOwnership = .offline
     @Published private(set) var deviceMode: APC64PadMode?
     @Published private(set) var identity: APC64Identity?
@@ -293,6 +312,29 @@ final class OverlayModel: ObservableObject {
     @Published private(set) var inputPorts: [String] = []
     @Published private(set) var outputPorts: [String] = []
     @Published private(set) var events: [APC64Event] = []
+
+    var activeHoldControls: [String] {
+        sequence?.currentStep?.hold ?? []
+    }
+
+    var activePrimaryControls: [String] {
+        if let step = sequence?.currentStep {
+            return step.controls
+        }
+        return target.id == "none" ? [] : [target.id]
+    }
+
+    var activeExpectedColor: String? {
+        sequence?.currentStep?.expectedColor
+    }
+
+    var activeExpectedOled: String? {
+        sequence?.currentStep?.expectedOled
+    }
+
+    var activeExpectedText: String? {
+        sequence?.currentStep?.expectedText
+    }
 
     var sourceCount: Int { inputPorts.count }
     var destinationCount: Int { outputPorts.count }
@@ -404,6 +446,7 @@ final class OverlayModel: ObservableObject {
             heldControls.insert(id)
             let label = FaceplateLayout.control(for: id)?.displayName ?? id.uppercased()
             appendEvent(source: src, kind: "press", controlId: id, channel: nil, note: nil, controller: nil, value: Int(velocity), mode: nil, message: "\(label) pressed")
+            checkSequenceObservation(triggeredControl: id, mode: nil)
 
         case .controlRelease(let id):
             heldControls.remove(id)
@@ -415,10 +458,12 @@ final class OverlayModel: ObservableObject {
             stripValues[stripIndex] = norm
             let pct = Int((norm * 100.0).rounded())
             appendEvent(source: src, kind: "strip", controlId: controlID, channel: stripIndex, note: nil, controller: nil, value: Int(value14Bit), mode: nil, message: "STRIP \(stripIndex) = \(pct)%")
+            checkSequenceObservation(triggeredControl: controlID, mode: nil)
 
         case .encoderTurn(let delta):
             let dir = delta >= 0 ? "+\(delta)" : "\(delta)"
             appendEvent(source: src, kind: "encoder", controlId: "encoder", channel: nil, note: nil, controller: 90, value: delta, mode: nil, message: "ENCODER \(dir)")
+            checkSequenceObservation(triggeredControl: "encoder", mode: nil)
 
         case .noteOn(let ch, let note, let vel):
             let noteLabel = APC64Protocol.noteName(note)
@@ -441,6 +486,7 @@ final class OverlayModel: ObservableObject {
         case .padModeReport(let mode):
             deviceMode = mode
             appendEvent(source: src, kind: "mode", controlId: mode.controlID, channel: nil, note: nil, controller: nil, value: Int(mode.rawValue), mode: mode.cliName, message: "MODE → \(mode.displayName)")
+            checkSequenceObservation(triggeredControl: mode.controlID, mode: mode)
 
         case .identityReply(let id):
             identity = id
@@ -541,10 +587,53 @@ final class OverlayModel: ObservableObject {
         switch command {
         case .highlight(let id, let instruction):
             guard ControlID.valid(id) else { return .error("unknown control ID: \(id)") }
+            sequence = nil
             target = Target(id: id, instruction: instruction ?? ControlID.instruction(id))
             return .ok
 
+        case .sequence(let newSeq):
+            sequence = newSeq
+            syncTargetFromSequence()
+            return .json(newSeq.jsonObject())
+
+        case .step(let oneBasedIndex):
+            guard var seq = sequence else { return .error("no active sequence") }
+            let idx = oneBasedIndex - 1
+            guard seq.steps.indices.contains(idx) else {
+                return .error("step out of range (1..\(seq.steps.count))")
+            }
+            for i in 0..<idx {
+                seq.steps[i].completed = true
+            }
+            seq.currentIndex = idx
+            sequence = seq
+            syncTargetFromSequence()
+            return .json(seq.jsonObject())
+
+        case .nextStep:
+            guard var seq = sequence else { return .error("no active sequence") }
+            if seq.steps.indices.contains(seq.currentIndex) {
+                seq.steps[seq.currentIndex].completed = true
+            }
+            if seq.currentIndex + 1 < seq.steps.count {
+                seq.currentIndex += 1
+            }
+            sequence = seq
+            syncTargetFromSequence()
+            return .json(seq.jsonObject())
+
+        case .prevStep:
+            guard var seq = sequence else { return .error("no active sequence") }
+            if seq.currentIndex > 0 {
+                seq.currentIndex -= 1
+                seq.steps[seq.currentIndex].completed = false
+            }
+            sequence = seq
+            syncTargetFromSequence()
+            return .json(seq.jsonObject())
+
         case .clear:
+            sequence = nil
             target = Target()
             return .ok
 
@@ -746,6 +835,44 @@ final class OverlayModel: ObservableObject {
         }
     }
 
+    private func syncTargetFromSequence() {
+        guard let step = sequence?.currentStep else {
+            target = Target()
+            return
+        }
+        let primaryID = step.controls.first ?? step.hold.first ?? "none"
+        target = Target(id: primaryID, instruction: step.instruction)
+    }
+
+    private func checkSequenceObservation(triggeredControl: String?, mode: APC64PadMode?) {
+        guard var seq = sequence, seq.steps.indices.contains(seq.currentIndex) else { return }
+        let step = seq.steps[seq.currentIndex]
+        let holdsSatisfied = step.hold.allSatisfy { heldControls.contains($0) }
+        guard holdsSatisfied else { return }
+
+        let matched: Bool
+        if step.controls.isEmpty {
+            matched = !step.hold.isEmpty
+        } else if let triggeredControl, step.controls.contains(triggeredControl) {
+            matched = true
+        } else if let modeControl = mode?.controlID, step.controls.contains(modeControl) {
+            matched = true
+        } else {
+            matched = false
+        }
+
+        guard matched else { return }
+        seq.steps[seq.currentIndex].observed = true
+        if seq.autoAdvance {
+            seq.steps[seq.currentIndex].completed = true
+            if seq.currentIndex + 1 < seq.steps.count {
+                seq.currentIndex += 1
+            }
+        }
+        sequence = seq
+        syncTargetFromSequence()
+    }
+
     func stateJSON() -> [String: Any] {
         var stripDict: [String: Double] = [:]
         for (k, v) in stripValues {
@@ -772,6 +899,9 @@ final class OverlayModel: ObservableObject {
             "latestSeq": nextSeq - 1,
             "recentEvents": Array(events.prefix(20)).map { $0.jsonObject() },
         ]
+        if let sequence {
+            obj["sequence"] = sequence.jsonObject()
+        }
         if let identity {
             obj["firmware"] = identity.firmware
             obj["serial"] = identity.serial
@@ -797,8 +927,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         model = OverlayModel(startServices: true, autoClaimDAW: !passiveOnly)
         let resources = AppResourceMonitor()
+        let width: CGFloat = 952
+        let height: CGFloat = 506
         window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 938, height: 544),
+            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
@@ -806,11 +938,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.title = "APC64 Overlay"
         window.level = .floating
         window.isMovableByWindowBackground = true
-        window.minSize = NSSize(width: 798, height: 452)
+        window.minSize = NSSize(width: 810, height: 418)
         window.contentView = NSHostingView(rootView: FaceplateView(model: model, resources: resources))
         if let frame = NSScreen.main?.visibleFrame {
-            let width: CGFloat = 938
-            let height: CGFloat = 544
             window.setFrame(NSRect(x: frame.maxX - width - 20, y: frame.maxY - height - 20, width: width, height: height), display: true)
         }
         window.orderFrontRegardless()
@@ -920,11 +1050,14 @@ struct CLI {
         usage: apc64-overlay [--passive]
                apc64-overlay <command> [args...]
 
-        HUD & State:
-          highlight <control-id> [instruction]   Highlight a control on the HUD
-          clear                                  Clear active HUD highlight
-          target                                 Read active HUD highlight JSON
-          state | status                         Read full proxy & device state JSON
+        HUD, Sequences & State:
+          highlight <control-id> [instruction]   Highlight a single control on the HUD
+          sequence <json>                        Load a multi-step sequence (combos, expected color/OLED)
+          step <1..N>                            Jump to step N of active sequence
+          next | prev                            Advance or rewind active sequence
+          clear                                  Clear active highlight or sequence
+          target                                 Read active HUD target JSON
+          state | status                         Read full proxy, sequence & device state JSON
           events [since-seq]                     Read structured decoded events since seq
           activity                               Read recent decoded events JSON
 
