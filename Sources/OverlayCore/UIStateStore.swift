@@ -36,6 +36,8 @@ public struct UIState: Codable, Equatable {
     public var manualFrame: StoredRect?
     public var manualOpen = false
     public var manualPage: Int?
+    /// The device the overlay last showed by user choice.
+    public var activeDevice: String?
 }
 
 /// Persists `UIState` as JSON under the XDG state directory

@@ -53,20 +53,24 @@ enum Command: Equatable {
     case rawMIDI([UInt8], portHint: String?)
     case rawSysEx([UInt8])
 
-    static func parse(_ line: String) -> Result<Command, Error> {
+    /// Splits a socket line into arguments: the lossless JSON argv framing sent by `CLI.run`,
+    /// or shell-like tokens for hand-typed lines.
+    static func arguments(from line: String) -> [String] {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return .failure(CmdError("empty command")) }
-
-        // Lossless argv wire framing sent by CLI.run
         if trimmed.hasPrefix("["),
            let data = trimmed.data(using: .utf8),
            let argv = try? JSONSerialization.jsonObject(with: data) as? [String] {
-            return parse(arguments: argv)
+            return argv
         }
-        return parse(arguments: tokenize(trimmed))
+        return tokenize(trimmed)
     }
 
-    static func parse(arguments: [String]) -> Result<Command, Error> {
+    /// Parses a command; control IDs and colours are checked against `catalog` (the active device).
+    static func parse(_ line: String, catalog: DeviceCatalog = APC64Device.catalog) -> Result<Command, Error> {
+        parse(arguments: arguments(from: line), catalog: catalog)
+    }
+
+    static func parse(arguments: [String], catalog: DeviceCatalog = APC64Device.catalog) -> Result<Command, Error> {
         guard let name = arguments.first, !name.isEmpty else {
             return .failure(CmdError("empty command"))
         }
@@ -84,12 +88,12 @@ enum Command: Equatable {
             guard !args.isEmpty else {
                 return .failure(CmdError("usage: show <control...> [--hold <ctrl>] [--color <c>] [--oled <txt>] [--text <txt>] [--expect <txt>]"))
             }
-            switch SequenceStep.parseFlags(args, stepIndex: 1, catalog: APC64Device.catalog) {
+            switch SequenceStep.parseFlags(args, stepIndex: 1, catalog: catalog) {
             case .success(let step): return .success(.show(step))
             case .failure(let err): return .failure(err)
             }
         case "seq":
-            return parseSeq(args)
+            return parseSeq(args, catalog: catalog)
         case "step":
             guard args.count == 1, let idx = Int(args[0]), idx >= 1 else {
                 return .failure(CmdError("usage: step <1-based-index>"))
@@ -105,7 +109,7 @@ enum Command: Equatable {
             if args == ["clear"] {
                 return .success(.pointClear)
             }
-            return PointRequest.parse(args, catalog: APC64Device.catalog).map { .point($0) }
+            return PointRequest.parse(args, catalog: catalog).map { .point($0) }
         case "manual":
             return ManualCommand.parse(args).map { .manual($0) }
         case "windows":
@@ -289,7 +293,7 @@ enum Command: Equatable {
         }
     }
 
-    private static func parseSeq(_ args: [String]) -> Result<Command, Error> {
+    private static func parseSeq(_ args: [String], catalog: DeviceCatalog) -> Result<Command, Error> {
         guard let sub = args.first else {
             return .failure(CmdError("usage: seq <start|add|replace|remove> ..."))
         }
@@ -313,7 +317,7 @@ enum Command: Equatable {
             guard !subArgs.isEmpty else {
                 return .failure(CmdError("usage: seq add <control...> [--hold <ctrl>] [--color <c>] [--oled <txt>] [--text <txt>] [--expect <txt>]"))
             }
-            switch SequenceStep.parseFlags(subArgs, catalog: APC64Device.catalog) {
+            switch SequenceStep.parseFlags(subArgs, catalog: catalog) {
             case .success(let step): return .success(.seqAdd(step))
             case .failure(let err): return .failure(err)
             }
@@ -321,7 +325,7 @@ enum Command: Equatable {
             guard let idxStr = subArgs.first, let idx = Int(idxStr), idx >= 1, subArgs.count > 1 else {
                 return .failure(CmdError("usage: seq replace <1..N> <control...> [--hold ...] [--color ...] [--oled ...] [--text ...] [--expect ...]"))
             }
-            switch SequenceStep.parseFlags(Array(subArgs.dropFirst()), stepIndex: idx, catalog: APC64Device.catalog) {
+            switch SequenceStep.parseFlags(Array(subArgs.dropFirst()), stepIndex: idx, catalog: catalog) {
             case .success(let step): return .success(.seqReplace(idx, step))
             case .failure(let err): return .failure(err)
             }

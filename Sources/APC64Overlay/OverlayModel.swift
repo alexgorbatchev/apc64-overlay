@@ -1,5 +1,7 @@
 import AppKit
 import APC64Kit
+import Combine
+import LaunchpadKit
 import Foundation
 import OverlayCore
 import SwiftUI
@@ -39,19 +41,27 @@ final class OverlayModel: ObservableObject {
     /// Custom-view pads held now, resolved from Custom-port notes through `customProject`.
     @Published private(set) var customHeldPads: Set<String> = []
     let screenEnvironment: ScreenEnvironment
-    let manual: ManualLibrary
+    /// The device the HUD shows and device commands target. One device at a time: the only
+    /// connected one, else the last one chosen (persisted).
+    @Published private(set) var activeDevice: ControllerKind
+    let launchpad: LaunchpadDriver
+    private var launchpadForwarding: AnyCancellable?
+    let apc64Manual: ManualLibrary
+    let launchpadManual: ManualLibrary
+    /// The active device's user guide.
+    var manual: ManualLibrary { activeDevice == .launchpad ? launchpadManual : apc64Manual }
     let uiState: UIStateStore
     private var manualAnchor: (page: Int, highlights: [CGRect], caption: String?)?
 
     var allHeldControlsForHUD: Set<String> {
-        heldControls.union(calibratedHeldPads).union(customHeldPads)
+        activeHeldControls.union(calibratedHeldPads).union(customHeldPads)
     }
 
     /// Lights the HUD can mirror with certainty, by control ID. In Session view the device
     /// shows exactly the LEDs the host (this app) sent; in Custom view it shows the loaded
     /// project's rest colours, and pressed colours while a pad is held. Every other view
     /// draws its own pads, which the device never reports, so nothing is mirrored there.
-    var deviceLights: [String: DeviceLight] {
+    var apc64DeviceLights: [String: DeviceLight] {
         switch deviceMode {
         case .session?:
             guard ownership == .activeDAW else { return [:] }
@@ -177,15 +187,24 @@ final class OverlayModel: ObservableObject {
         backupsDirectory: URL? = nil,
         screenEnvironment: ScreenEnvironment? = nil,
         manual: ManualLibrary? = nil,
-        uiState: UIStateStore? = nil
+        launchpadManual: ManualLibrary? = nil,
+        uiState: UIStateStore? = nil,
+        launchpad: LaunchpadDriver? = nil
     ) {
         self.screenEnvironment = screenEnvironment ?? SystemScreenEnvironment()
-        self.manual = manual ?? ManualLibrary(directory: RuntimePaths.manualDirectory(), source: APC64Device.userGuide)
+        self.apc64Manual = manual ?? ManualLibrary(directory: RuntimePaths.manualDirectory(), source: APC64Device.userGuide)
+        self.launchpadManual = launchpadManual ?? ManualLibrary(directory: RuntimePaths.manualDirectory(), source: LaunchpadDevice.userGuide)
         // Only the running app persists layout; models built for tests stay in memory.
-        self.uiState = uiState ?? (startServices ? UIStateStore(url: UIStateStore.defaultURL()) : .memory())
+        let store = uiState ?? (startServices ? UIStateStore(url: UIStateStore.defaultURL()) : .memory())
+        self.uiState = store
+        self.activeDevice = store.state.activeDevice.flatMap(ControllerKind.init(rawValue:)) ?? .apc64
+        self.launchpad = launchpad ?? LaunchpadDriver(startServices: startServices)
         self.runtimeDirectory = runtimeDirectory ?? RuntimePaths.directory()
         self.backupsDirectory = backupsDirectory ?? RuntimePaths.backupsDirectory()
         self.autoClaimDAW = autoClaimDAW
+        self.launchpad.session = self
+        // The HUD observes this model; republish the Launchpad driver's changes through it.
+        launchpadForwarding = self.launchpad.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         if startServices {
             loadSavedCalibration()
         }
@@ -230,6 +249,7 @@ final class OverlayModel: ObservableObject {
             _ = transport?.sendSysEx(APC64Protocol.dawModeDisable, portHint: "DAW")
             ownership = isConnected ? .passive : .offline
         }
+        launchpad.stop()
         server?.stop()
         midi?.stop()
     }
@@ -243,13 +263,15 @@ final class OverlayModel: ObservableObject {
             ownership = .offline
             heldControls.removeAll()
             forgetDeviceViewState()
+            selectConnectedDevice()
             return
         }
 
         if !wasConnected {
             // Query identity on first connect (read-only, non-disruptive)
             _ = transport?.sendSysEx(APC64Protocol.identityRequest, portHint: "DAW")
-            if autoClaimDAW && !destinations.isEmpty {
+            // Only the active device is taken over; an inactive APC64 stays standalone.
+            if autoClaimDAW && !destinations.isEmpty && activeDevice == .apc64 {
                 claimDAWMode()
             } else {
                 ownership = .passive
@@ -257,6 +279,7 @@ final class OverlayModel: ObservableObject {
         } else if ownership == .offline {
             ownership = .passive
         }
+        selectConnectedDevice()
     }
 
     @discardableResult
@@ -293,12 +316,21 @@ final class OverlayModel: ObservableObject {
 
     func ingest(_ incoming: MIDIIncoming) {
         let src = shortPortName(incoming.source)
+        // While another device is active, the APC64 only answers its own requests.
+        if activeDevice != .apc64 {
+            switch incoming.message {
+            case .identityReply, .globalSettingsReply, .projectReply:
+                break
+            default:
+                return
+            }
+        }
         switch incoming.message {
         case .controlPress(let id, let velocity):
             heldControls.insert(id)
             let label = FaceplateLayout.control(for: id)?.displayName ?? id.uppercased()
             appendEvent(source: src, kind: "press", controlId: id, channel: nil, note: nil, controller: nil, value: Int(velocity), mode: nil, message: "\(label) pressed")
-            checkSequenceObservation(triggeredControl: id, mode: nil)
+            checkSequenceObservation(triggeredControl: id, modeControl: nil)
 
         case .controlRelease(let id):
             heldControls.remove(id)
@@ -310,12 +342,12 @@ final class OverlayModel: ObservableObject {
             stripValues[stripIndex] = norm
             let pct = Int((norm * 100.0).rounded())
             appendEvent(source: src, kind: "strip", controlId: controlID, channel: stripIndex, note: nil, controller: nil, value: Int(value14Bit), mode: nil, message: "STRIP \(stripIndex) = \(pct)%")
-            checkSequenceObservation(triggeredControl: controlID, mode: nil)
+            checkSequenceObservation(triggeredControl: controlID, modeControl: nil)
 
         case .encoderTurn(let delta):
             let dir = delta >= 0 ? "+\(delta)" : "\(delta)"
             appendEvent(source: src, kind: "encoder", controlId: "encoder", channel: nil, note: nil, controller: 90, value: delta, mode: nil, message: "ENCODER \(dir)")
-            checkSequenceObservation(triggeredControl: "encoder", mode: nil)
+            checkSequenceObservation(triggeredControl: "encoder", modeControl: nil)
 
         case .noteOn(let ch, let note, let vel):
             let noteLabel = MIDINote.name(note)
@@ -330,7 +362,7 @@ final class OverlayModel: ObservableObject {
             }
             appendEvent(source: src, kind: "note-on", controlId: mappedPad, channel: Int(ch), note: Int(note), controller: nil, value: Int(vel), mode: nil, message: "Note On \(noteLabel) (\(note)) ch\(ch) v\(vel)")
             if let mappedPad {
-                checkSequenceObservation(triggeredControl: mappedPad, mode: nil)
+                checkSequenceObservation(triggeredControl: mappedPad, modeControl: nil)
             }
 
         case .noteOff(let ch, let note, let vel):
@@ -344,7 +376,7 @@ final class OverlayModel: ObservableObject {
             } else if let cal = noteCalibration {
                 let pads = cal.pads(forNote: note)
                 pads.forEach { calibratedHeldPads.remove($0) }
-                releasedPad = deviceMode == .note ? pads.first : nil
+                releasedPad = isNoteView ? pads.first : nil
             }
             appendEvent(source: src, kind: "note-off", controlId: releasedPad, channel: Int(ch), note: Int(note), controller: nil, value: Int(vel), mode: nil, message: "Note Off \(noteLabel) (\(note)) ch\(ch)")
 
@@ -361,7 +393,7 @@ final class OverlayModel: ObservableObject {
         case .padModeReport(let mode):
             enterDeviceMode(mode, requestedByHost: false)
             appendEvent(source: src, kind: "mode", controlId: mode.controlID, channel: nil, note: nil, controller: nil, value: Int(mode.rawValue), mode: mode.cliName, message: "MODE → \(mode.displayName)")
-            checkSequenceObservation(triggeredControl: mode.controlID, mode: mode)
+            checkSequenceObservation(triggeredControl: mode.controlID, modeControl: mode.controlID)
 
         case .identityReply(let id):
             identity = id
@@ -629,7 +661,7 @@ final class OverlayModel: ObservableObject {
         case .idle:
             // The calibrated layout describes Note view only; Chord and Step notes, or notes
             // arriving while the view is unknown, cannot be placed on a pad with certainty.
-            guard deviceMode == .note, let cal = noteCalibration else { return nil }
+            guard isNoteView, let cal = noteCalibration else { return nil }
             let pads = cal.pads(forNote: note)
             for p in pads {
                 calibratedHeldPads.insert(p)
@@ -661,7 +693,10 @@ final class OverlayModel: ObservableObject {
     }
 
     func handleSocketLine(_ line: String) async -> SocketReply {
-        switch Command.parse(line) {
+        if let routed = routeDeviceCommand(line) {
+            return .once(routed)
+        }
+        switch Command.parse(line, catalog: activeCatalog) {
         case .failure(let error):
             return .once(.error(error.localizedDescription))
         case .success(.watch(let sinceSeq, let maxCount)):
@@ -681,7 +716,10 @@ final class OverlayModel: ObservableObject {
 
     /// Synchronous handler for commands that don't require awaiting a hardware SysEx reply.
     func handle(_ line: String) -> Response {
-        switch Command.parse(line) {
+        if let routed = routeDeviceCommand(line) {
+            return routed
+        }
+        switch Command.parse(line, catalog: activeCatalog) {
         case .failure(let error):
             return .error(error.localizedDescription)
         case .success(let command):
@@ -690,7 +728,10 @@ final class OverlayModel: ObservableObject {
     }
 
     func handleAsync(_ line: String) async -> Response {
-        switch Command.parse(line) {
+        if let routed = routeDeviceCommand(line) {
+            return routed
+        }
+        switch Command.parse(line, catalog: activeCatalog) {
         case .failure(let error):
             return .error(error.localizedDescription)
         case .success(let command):
@@ -725,9 +766,9 @@ final class OverlayModel: ObservableObject {
     private func handleSync(_ command: Command) -> Response {
         switch command {
         case .highlight(let id, let instruction):
-            guard let normalized = ControlID.normalize(id) else { return .error("unknown control ID: \(id)") }
+            guard let normalized = activeCatalog.normalize(id) else { return .error("unknown control ID: \(id)") }
             sequence = nil
-            target = Target(id: normalized, instruction: instruction ?? ControlID.instruction(normalized))
+            target = Target(id: normalized, instruction: instruction ?? activeCatalog.instruction(for: normalized))
             return .ok
 
         case .show(let step):
@@ -835,7 +876,7 @@ final class OverlayModel: ObservableObject {
             if request.add && screenMarkers.count >= PointerResolution.maxMarkers {
                 return .error("at most \(PointerResolution.maxMarkers) screen markers; run `point clear` first")
             }
-            switch PointerResolution.resolve(request, number: number, environment: screenEnvironment, catalog: APC64Device.catalog) {
+            switch PointerResolution.resolve(request, number: number, environment: screenEnvironment, catalog: activeCatalog) {
             case .failure(let err):
                 return .error(err.localizedDescription)
             case .success(let marker):
@@ -1246,10 +1287,10 @@ final class OverlayModel: ObservableObject {
         target = Target(id: primaryID, instruction: step.instruction)
     }
 
-    private func checkSequenceObservation(triggeredControl: String?, mode: APC64PadMode?) {
+    private func checkSequenceObservation(triggeredControl: String?, modeControl: String?) {
         guard var seq = sequence, seq.steps.indices.contains(seq.currentIndex) else { return }
         let step = seq.steps[seq.currentIndex]
-        let holdsSatisfied = step.hold.allSatisfy { heldControls.contains($0) }
+        let holdsSatisfied = step.hold.allSatisfy { activeHeldControls.contains($0) }
         guard holdsSatisfied else { return }
 
         let matched: Bool
@@ -1257,7 +1298,7 @@ final class OverlayModel: ObservableObject {
             matched = !step.hold.isEmpty
         } else if let triggeredControl, step.controls.contains(triggeredControl) {
             matched = true
-        } else if let modeControl = mode?.controlID, step.controls.contains(modeControl) {
+        } else if let modeControl, step.controls.contains(modeControl) {
             matched = true
         } else {
             matched = false
@@ -1275,7 +1316,7 @@ final class OverlayModel: ObservableObject {
         syncTargetFromSequence()
     }
 
-    func stateJSON() -> [String: Any] {
+    func apc64StateJSON() -> [String: Any] {
         var stripDict: [String: Double] = [:]
         for (k, v) in stripValues {
             stripDict["\(k)"] = (v * 1000).rounded() / 1000
@@ -1335,3 +1376,163 @@ final class OverlayModel: ObservableObject {
     }
 }
 
+
+// MARK: - Active device
+
+extension OverlayModel {
+    /// Control IDs and colours of the active device.
+    var activeCatalog: DeviceCatalog {
+        activeDevice == .launchpad ? LaunchpadDevice.catalog : APC64Device.catalog
+    }
+
+    /// Faceplate of the active device.
+    var activeFaceplate: FaceplateGeometry {
+        activeDevice == .launchpad ? LaunchpadDevice.faceplate : APC64Faceplate()
+    }
+
+    /// Controls physically held on the active device (Note-view calibration adds pads separately).
+    var activeHeldControls: Set<String> {
+        activeDevice == .launchpad ? launchpad.heldControls : heldControls
+    }
+
+    /// Whether the active device is showing a Note layout, where calibrated pad mapping applies.
+    var isNoteView: Bool {
+        activeDevice == .launchpad ? launchpad.layout == .note : deviceMode == .note
+    }
+
+    var activeIsConnected: Bool {
+        activeDevice == .launchpad ? launchpad.isConnected : isConnected
+    }
+
+    /// Lights the HUD mirrors for the active device.
+    var deviceLights: [String: DeviceLight] {
+        activeDevice == .launchpad ? launchpad.deviceLights : apc64DeviceLights
+    }
+
+    func stateJSON() -> [String: Any] {
+        var obj = apc64StateJSON()
+        obj["device"] = activeDevice.rawValue
+        guard activeDevice == .launchpad else { return obj }
+        for key in ["dawModeActive", "stripValues", "oledLines", "serial", "globalSettings", "sourceCount", "destinationCount", "firmware"] {
+            obj[key] = nil
+        }
+        obj.merge(launchpad.stateJSON()) { _, new in new }
+        obj["heldControls"] = Array(allHeldControlsForHUD).sorted()
+        obj["shiftHeld"] = launchpad.heldControls.contains("shift")
+        return obj
+    }
+
+    /// Handles `device` and, while the Launchpad is active, its device commands. Returns
+    /// `nil` for commands the shared parser handles.
+    func routeDeviceCommand(_ line: String) -> Response? {
+        let args = Command.arguments(from: line)
+        guard let name = args.first else { return nil }
+        if name == "device" {
+            return handleDeviceCommand(Array(args.dropFirst()))
+        }
+        guard activeDevice == .launchpad else { return nil }
+        if LaunchpadCommand.apc64Only.contains(name) {
+            return .error("\(name) is an APC64 command; the active device is the Launchpad Pro MK3 (run `device apc64` to switch)")
+        }
+        switch LaunchpadCommand.parse(args) {
+        case .failure(let error)?:
+            return .error(error.localizedDescription)
+        case .success(let command)?:
+            return launchpad.handle(command)
+        case nil:
+            return nil
+        }
+    }
+
+    private func handleDeviceCommand(_ args: [String]) -> Response {
+        guard !args.isEmpty else {
+            return .json([
+                "device": activeDevice.rawValue,
+                "devices": ControllerKind.allCases.map { kind -> [String: Any] in
+                    ["device": kind.rawValue, "name": kind.displayName, "connected": isConnected(kind)]
+                },
+            ])
+        }
+        guard args.count == 1, let kind = ControllerKind.parse(args[0]) else {
+            return .error("usage: device [apc64|launchpad]")
+        }
+        switchDevice(to: kind, byUser: true)
+        return .json(["device": activeDevice.rawValue, "connected": activeIsConnected])
+    }
+
+    func isConnected(_ kind: ControllerKind) -> Bool {
+        kind == .launchpad ? launchpad.isConnected : isConnected
+    }
+
+    /// Makes `kind` the active device: the previous one is released back to standalone use,
+    /// device-specific cues and the manual page close, and the new one is taken over when it
+    /// is the APC64 (the Launchpad stays observe-only until `claim`).
+    func switchDevice(to kind: ControllerKind, byUser: Bool) {
+        guard kind != activeDevice else {
+            if byUser { uiState.update { $0.activeDevice = kind.rawValue } }
+            return
+        }
+        switch activeDevice {
+        case .apc64:
+            if ownership == .activeDAW { releaseDAWMode() }
+        case .launchpad:
+            launchpad.release()
+        }
+        activeDevice = kind
+        sequence = nil
+        target = Target()
+        heldNotes.removeAll()
+        currentChord = nil
+        calibratedHeldPads.removeAll()
+        hideManual(byUser: false)
+        if byUser {
+            uiState.update { $0.activeDevice = kind.rawValue }
+        }
+        if kind == .apc64, autoClaimDAW, isConnected, ownership != .activeDAW {
+            claimDAWMode()
+        }
+        appendEvent(source: "Proxy", kind: "device", controlId: nil, channel: nil, note: nil, controller: nil, value: nil, mode: kind.rawValue, message: "Active device → \(kind.displayName)")
+    }
+
+    /// One device at a time: when the active device is not connected and the other one is,
+    /// switch to it. With both (or neither) connected the current choice stands.
+    func selectConnectedDevice() {
+        let other: ControllerKind = activeDevice == .apc64 ? .launchpad : .apc64
+        if !isConnected(activeDevice), isConnected(other) {
+            switchDevice(to: other, byUser: false)
+        }
+    }
+}
+
+extension OverlayModel: ControllerSessionHooks {
+    func recordEvent(source: String, kind: String, controlId: String?, channel: Int?, note: Int?, controller: Int?, value: Int?, mode: String?, message: String) {
+        guard activeDevice == .launchpad || kind == "ownership" else { return }
+        appendEvent(source: source, kind: kind, controlId: controlId, channel: channel, note: note, controller: controller, value: value, mode: mode, message: message)
+    }
+
+    func musicalNoteOn(_ note: UInt8) -> String? {
+        guard activeDevice == .launchpad else { return nil }
+        heldNotes.insert(note)
+        updateChordState()
+        return handleIncomingNoteOnForCalibrationAndPads(note)
+    }
+
+    func musicalNoteOff(_ note: UInt8) -> String? {
+        guard activeDevice == .launchpad else { return nil }
+        heldNotes.remove(note)
+        updateChordState()
+        guard let cal = noteCalibration else { return nil }
+        let pads = cal.pads(forNote: note)
+        pads.forEach { calibratedHeldPads.remove($0) }
+        return isNoteView ? pads.first : nil
+    }
+
+    func observe(control: String?, modeControl: String?) {
+        guard activeDevice == .launchpad else { return }
+        checkSequenceObservation(triggeredControl: control, modeControl: modeControl)
+    }
+
+    func deviceConnectionChanged() {
+        selectConnectedDevice()
+    }
+}

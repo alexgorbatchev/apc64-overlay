@@ -4,6 +4,27 @@ import Foundation
 import OverlayCore
 import SwiftUI
 
+/// The controllers the overlay can show, one at a time.
+enum ControllerKind: String, CaseIterable, Equatable {
+    case apc64
+    case launchpad
+
+    var displayName: String {
+        switch self {
+        case .apc64: return "Akai APC64"
+        case .launchpad: return "Novation Launchpad Pro MK3"
+        }
+    }
+
+    static func parse(_ raw: String) -> ControllerKind? {
+        switch raw.lowercased() {
+        case "apc64", "apc": return .apc64
+        case "launchpad", "lp", "launchpad-pro", "lppromk3": return .launchpad
+        default: return nil
+        }
+    }
+}
+
 struct Target: Codable, Equatable {
     var id = "none"
     var instruction = "No control selected"
