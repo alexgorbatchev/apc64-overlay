@@ -44,7 +44,7 @@ Unknown and intentionally not inferred: the complete button/transport message ma
 
 ## References
 
-- [APC64 User Guide, official PDF](https://cdn.inmusicbrands.com/akai/APC64/APC64%20-%20User%20Guide%20-%20v1.1.pdf) — front panel geometry p. 5; Step Sequencer pp. 30–38; editor/custom mode pp. 50–60.
+- [APC64 User Guide, official PDF, page 5](https://cdn.inmusicbrands.com/akai/APC64/APC64%20-%20User%20Guide%20-%20v1.1.pdf#page=5) — front-panel geometry; Step Sequencer pp. 30–38; editor/custom mode pp. 50–60.
 - [apc64-control protocol, sections 4–8](https://github.com/esazhin/apc64-control/blob/main/PROTOCOL-SPEC.md#4-led-control) — host-written Session LEDs versus device-owned Step/Note/Custom LEDs and stored Custom colors; not a passive live LED readback.
 - [apc64-control](https://github.com/esazhin/apc64-control) — useful public DAW-mode reference; Linux/browser-oriented and not a drop-in openDAW integration.
 
