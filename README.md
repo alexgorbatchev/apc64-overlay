@@ -45,6 +45,9 @@ Unknown and intentionally not inferred: the complete button/transport message ma
 ## References
 
 - [APC64 User Guide, official PDF](https://cdn.inmusicbrands.com/akai/APC64/APC64%20-%20User%20Guide%20-%20v1.1.pdf) — front panel geometry p. 5; Step Sequencer pp. 30–38; editor/custom mode pp. 50–60.
+- [apc64-control protocol, sections 4–8](https://github.com/esazhin/apc64-control/blob/main/PROTOCOL-SPEC.md#4-led-control) — host-written Session LEDs versus device-owned Step/Note/Custom LEDs and stored Custom colors; not a passive live LED readback.
 - [apc64-control](https://github.com/esazhin/apc64-control) — useful public DAW-mode reference; Linux/browser-oriented and not a drop-in openDAW integration.
 
 No manual, personal logs, screenshots, serials, or machine-specific paths are stored in this repository.
+
+The full face uses neutral pad cells because passive Step Sequencer/Note LED state is not documented as readable. A yellow outline and arrow are assistant guidance, not hardware state. MIDI activity is source-attributed observation only; a known kick note does not prove a physical press.
