@@ -54,6 +54,14 @@ public enum APC64Device {
     public static let catalog: DeviceCatalog = APC64Catalog()
 }
 
+/// The APC64 top panel as device-neutral geometry.
+public struct APC64Faceplate: FaceplateGeometry {
+    public init() {}
+    public var canvasSize: CGSize { FaceplateLayout.canvasSize }
+    public var controls: [ControlGeometry] { FaceplateLayout.controls }
+    public func control(for id: String) -> ControlGeometry? { FaceplateLayout.control(for: id) }
+}
+
 /// APC64 control IDs, hardware labels and palette colours.
 public struct APC64Catalog: DeviceCatalog {
     public init() {}

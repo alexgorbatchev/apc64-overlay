@@ -18,13 +18,18 @@ let package = Package(
             dependencies: ["OverlayCore"],
             resources: [.process("Resources")]
         ),
+        // Novation Launchpad Pro [MK3]: control map, protocol, palette, faceplate geometry, catalog.
+        .target(
+            name: "LaunchpadKit",
+            dependencies: ["OverlayCore"]
+        ),
         .executableTarget(
             name: "APC64Overlay",
-            dependencies: ["OverlayCore", "APC64Kit"]
+            dependencies: ["OverlayCore", "APC64Kit", "LaunchpadKit"]
         ),
         .testTarget(
             name: "APC64OverlayTests",
-            dependencies: ["APC64Overlay", "OverlayCore", "APC64Kit"]
+            dependencies: ["APC64Overlay", "OverlayCore", "APC64Kit", "LaunchpadKit"]
         ),
     ]
 )

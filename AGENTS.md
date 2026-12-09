@@ -11,8 +11,9 @@ Native macOS floating HUD and CoreMIDI/SysEx proxy for the Akai APC64.
 
 ## Code layout
 
-- `Sources/OverlayCore`: device-neutral primitives (socket and response plumbing, MIDI framing and port bridge, guided steps, chord analysis, light mirroring, screen pointer, manual library and viewer, persisted UI state, fonts). It must not import or name a device module; it reaches device knowledge through `DeviceCatalog`, `MIDIPortSelection`, `ManualSource` and the viewer source protocols.
+- `Sources/OverlayCore`: device-neutral primitives (socket and response plumbing, MIDI framing and port bridge, guided steps, chord analysis, light mirroring, control geometry and outline shapes, screen pointer, manual library and viewer, persisted UI state, fonts). It must not import or name a device module; it reaches device knowledge through `DeviceCatalog`, `FaceplateGeometry`, `MIDIPortSelection`, `ManualSource` and the viewer source protocols.
 - `Sources/APC64Kit`: everything APC64-specific (palette, protocol and decoding, faceplate geometry and artwork, control catalog, guide source).
+- `Sources/LaunchpadKit`: everything Launchpad Pro [MK3]-specific (control map, protocol and decoding, palette, faceplate geometry, catalog, guide source). Its protocol follows Novation's Programmer's Reference; port names, SysEx routing, layout-report bytes, button CC values and palette RGB are unverified until checked on hardware.
 - `Sources/APC64Overlay`: the executable (model, commands, HUD view, CLI, app delegate).
 - Build support for another controller as its own device module on top of `OverlayCore`. Before adding device code, check whether `OverlayCore` already provides the primitive; extend it there when the behaviour is not device-specific instead of duplicating it in a device module.
 
