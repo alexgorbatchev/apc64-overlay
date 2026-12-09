@@ -1,0 +1,63 @@
+# APC64 Overlay CLI Contract and State Schema
+
+Reference for non-obvious control IDs, JSON fields, LED parameters, and guarded SysEx flags not expanded in `apc64-overlay --help`.
+
+## Control IDs (128 controls)
+
+- **Pads (64):** `pad:<row>,<col>` where row `1..8` runs top-to-bottom and col `1..8` runs left-to-right. Negative indices `-1..-8` count from bottom or right (`pad:-1,1` → `pad:8,1`, `pad:-3,4` → `pad:6,4`, `pad:-1,-1` → `pad:8,8`).
+- **Top mode & transport row (9):** `session`, `note`, `chord`, `step-seq`, `project`, `custom`, `play`, `stop`, `record`.
+- **Left column (17):** `device`, `volume`, `pan`, `send`, `channel-strip`, `off`, `tempo`, `clear`, `duplicate`, `fixed-length`, `quantize`, `undo`, `shift`, `track-record`, `track-mute`, `track-solo`, `track-stop`.
+- **Scene launch column (8):** `scene:1`..`scene:8` (top to bottom).
+- **Touch strips (8):** `strip:left:1`..`4` (hardware strips 1–4), `strip:right:1`..`4` (hardware strips 5–8).
+- **Track rows (16):** `track:1`..`8`, `track-control:1`..`8`.
+- **Navigation, display & encoder (6):** `left`, `right`, `up`, `down`, `oled`, `encoder`.
+- **Neutral target:** `none`.
+
+Invalid control IDs fail with `error:` and exit code `2`.
+
+## `state` JSON fields
+
+Key top-level fields returned by `apc64-overlay state` (alias `status`):
+
+| Field | Type / Values | Meaning |
+|---|---|---|
+| `connected` | `bool` | At least one APC64 MIDI port detected |
+| `ownership` | `"daw-host" \| "passive" \| "offline"` | Current proxy ownership state |
+| `dawModeActive` | `bool` | Whether DAW host SysEx mode is claimed |
+| `currentMode` | `"session" \| "overview" \| "note" \| "chord" \| "drum" \| "step-seq" \| "project" \| "custom" \| "unknown"` | Last mode reported by hardware (`0x19`) or set via `mode` |
+| `shiftHeld` | `bool` | Live physical Shift state |
+| `heldControls` | `[string]` | Currently held DAW controls plus calibrated Note-mode pads |
+| `heldNotes` | `[int]` | Currently held MIDI note numbers (`0..127`) |
+| `currentChord` | `{symbol, root, bass, quality, notes}` (optional) | Live recognized chord when >= 2 pitch classes are held |
+| `chordTrail` | `[string]` | Most recent recognized chord symbols (newest first, up to 16) |
+| `noteCalibration` | `{bottomLeftNote, bottomLeftName, topRightNote, topRightName, colStep, rowStep, layoutGuess, assumed}` (optional) | Active Note-view pad mapping persisted across launches |
+| `stripValues` | `{"1".."8": 0.0..1.0}` | Normalized 14-bit touch-strip positions |
+| `oledLines` | `{"0": string, "1": string}` | Last host-written OLED text rows |
+| `sequence` | `{title, autoAdvance, currentStep, totalSteps, finished, steps[]}` (optional) | Active step list with per-step `observed` and `completed` flags |
+| `latestSeq` | `int` | Monotonic sequence number for `events <seq>` and `watch --from <seq>` |
+| `recentEvents` | `[event]` | Up to 20 most recent events (`seq`, `timestamp`, `source`, `kind`, `message`, plus optional `controlId`, `channel`, `note`, `controller`, `value`, `mode`) |
+| `firmware`, `serial` | `string` (optional) | Populated once `identity` reply is received |
+
+## LEDs, OLED, and touch-strip parameters
+
+- **Color syntax** (`led`, `strip-led`, `oled-color`, `project-pad`, `project-strip`): accepts palette index `0..127`, named color (`off`/`black`, `dim`/`dimwhite`, `gray`/`grey`, `white`, `red`, `orange`/`amber`, `yellow`, `lime`, `green`, `mint`, `teal`, `cyan`, `blue`, `purple`/`violet`, `magenta`, `pink`), or `#RRGGBB` hex (snapped to the nearest of the 128 hardware palette entries for MIDI commands, exact RGB bytes for Project SysEx).
+- **`led <ctrl> <color> [behavior]`:** `behavior` is `0..15` (MIDI channel offset, default `6` = 100% solid). Values `0..6` step solid brightness (`0` = 10% up to `6` = 100%); `7..15` select hardware pulse/blink rates. For single-LED buttons, `color=0`/`off` turns the LED off and any non-zero color lights it using `behavior`.
+- **`strip-led <1..8> <mode> [color] [value14Bit]`:** `mode` values: `0` = off, `1` = unipolar bar, `2` = unipolar peak/accent, `3` = bipolar bar around center dot, `4` = bipolar accent. `value14Bit` is `0..16383` (midpoint `8192`).
+- **`oled <0|1> <text>`:** truncates to 14 printable ASCII characters per row.
+
+## Guarded SysEx editing keys and flags
+
+All guarded commands return the verified decoded object plus `backupPath` and `"verified": true`, or `error:` after rolling back.
+
+- **`global-set <key=value> ...`:**
+  - `mode` / `device-mode`: `ableton` (`ableton-live`, `0`) | `standalone` (`1`)
+  - `sync` / `standalone-sync`: `internal` (`0`) | `usb` (`1`) | `din` (`midi`, `2`)
+  - `sync-out-usb`, `sync-out-midi`: `on` | `off` (`1`/`0`, `true`/`false`)
+  - `led-level` / `led` / `brightness`: `25` | `50` | `75` | `100` (or `0`..`3`)
+  - `drum:1`..`drum:16`: MIDI note number (`0..127`) or note name (e.g., `C2`, `F#3`)
+  - `cv-source:1`..`cv-source:8`: `0..31`
+  - `cv-channel:1`..`cv-channel:8`: `1..16`
+- **`project-pad <0..24> <pad-id> [flags]`:**
+  - `--note <0..127|name>`, `--channel <1..16>`, `--aftertouch <on|off>`, `--color` / `--rest-color <color>`, `--pressed-color <color>`, `--outputs <0..7>`
+- **`project-strip <0..24> <1..8> [flags]`:**
+  - `--resolution <7|14>`, `--cc <0..127>`, `--lsb <0..127>`, `--channel <1..16>`, `--color` / `--bar-color <color>`, `--indicator-color <color>`, `--outputs <0..7>`, `--bipolar <on|off>`
