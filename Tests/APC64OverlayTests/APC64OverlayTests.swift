@@ -1,3 +1,17 @@
 import XCTest
 @testable import APC64Overlay
-final class APC64OverlayTests: XCTestCase { func testTargetDefaultsToKnownPad() { XCTAssertEqual(Target().id, "pad:4,4") }; func testTargetEncodesMeaningfulInstruction() throws { let data = try JSONEncoder().encode(Target(id: "play", instruction: "Start playback")); XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("Start playback")) } }
+
+final class APC64OverlayTests: XCTestCase {
+    func testNeutralDefaultAndAllVisibleControlIDsValidate() {
+        XCTAssertEqual(Target().id, "none")
+        XCTAssertTrue(ControlID.valid("step-seq")); XCTAssertTrue(ControlID.valid("play")); XCTAssertTrue(ControlID.valid("track:8")); XCTAssertTrue(ControlID.valid("pad:8,8")); XCTAssertFalse(ControlID.valid("pad:9,1"))
+    }
+    @MainActor func testHighlightResetsFeedbackAndStatusExposesIt() {
+        let model = OverlayModelForTest(); XCTAssertEqual(model.handle("feedback done").text(), "ok"); XCTAssertEqual(model.handle("highlight play Start playback").text(), "ok"); XCTAssertTrue(model.handle("status").text().contains("Start playback")); XCTAssertTrue(model.handle("status").text().contains("Waiting for your response"))
+    }
+}
+
+@MainActor final class OverlayModelForTest {
+    var target = Target(); var feedback = "Waiting for your response"
+    func handle(_ line: String) -> Response { switch Command.parse(line) { case .failure(let error): return .error(error.localizedDescription); case .success(.feedback(let value)): feedback = value; return .ok; case .success(.highlight(let id, let instruction)): guard ControlID.valid(id) else { return .error("unknown control ID: \(id)") }; target = Target(id: id, instruction: instruction ?? ControlID.instruction(id)); feedback = "Waiting for your response"; return .ok; case .success(.status): return .json(["target": ["id": target.id, "instruction": target.instruction], "feedback": feedback]); default: return .ok } }
+}

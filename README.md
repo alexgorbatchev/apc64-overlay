@@ -22,18 +22,19 @@ The required independent recipes are `just setup` and `just run`; `just test` an
 
 ## Control socket
 
-The app listens passively on `/tmp/apc64-overlay.sock` while running. Use `nc -U` or any Unix-socket client:
+The app listens passively on a user-private Unix socket at `~/Library/Application Support/APC64Overlay/runtime/control.sock` while running. The executable also provides a real client, so scripts do not need to assemble `nc` pipelines:
 
 ```sh
-printf 'highlight pad:3,6 Add the snare\n' | nc -U /tmp/apc64-overlay.sock
-printf 'highlight play Start playback\n' | nc -U /tmp/apc64-overlay.sock
-printf 'target\n' | nc -U /tmp/apc64-overlay.sock
-printf 'clear\n' | nc -U /tmp/apc64-overlay.sock
-printf 'activity\n' | nc -U /tmp/apc64-overlay.sock
-printf 'feedback need-help\n' | nc -U /tmp/apc64-overlay.sock
+apc64-overlay highlight pad:3,6 "Add the snare"
+apc64-overlay highlight play "Start playback"
+apc64-overlay target
+apc64-overlay status
+apc64-overlay clear
+apc64-overlay activity
+apc64-overlay feedback need-help
 ```
 
-Control IDs include `pad:1,1` through `pad:8,8`, `play`, `stop`, `step-seq`, `note`, `device`, `custom`, and `none`. Highlighting is assistant intent only. CoreMIDI activity is separately shown as decoded status/data; it is not presented as proof of a physical press or a lit pad.
+Invalid IDs and malformed commands return explicit `error:` responses. `status` includes the highlighted target, current user feedback, APC64 source/connection counts, and recent source-attributed activity. A new highlight resets feedback to `Waiting for your response`. Control IDs include `pad:1,1` through `pad:8,8`, `play`, `stop`, `record`, `session`, `note`, `chord`, `step-seq`, `project`, `custom`, `track:1` through `track:8`, and `none`. Highlighting is assistant intent only. CoreMIDI activity is separately shown as decoded Note On/Off, CC, or other messages; it is not presented as proof of a physical press or a lit pad.
 
 ## Hardware facts
 
