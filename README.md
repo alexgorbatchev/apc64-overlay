@@ -55,6 +55,14 @@ apc64-overlay calibrate start        # interactive 2-tap calibration (bottom-lef
 apc64-overlay calibrate set C2 F#5   # explicit grid bounds
 apc64-overlay calibrate clear
 
+# Screen pointer: arrows, rings and boxes over any app (e.g. openDAW in Chrome). Clicking any part
+# of a marker hides it without stealing focus; everything else stays click-through.
+apc64-overlay windows chrome         # window ids, bounds (points) and display scale
+apc64-overlay point 640 360 --text "Kick preview"                 # global points, primary display top-left origin
+apc64-overlay point 120 80 --window chrome --box 40x24 --text "Kick, beat 1"
+apc64-overlay point 412 300 --window 4242 --px --box 36x28 --add   # pixels from `screencapture -o -l 4242`
+apc64-overlay point clear            # `clear` also removes markers
+
 # APC64 hardware ownership & control (colors accept 0..127, named colors, or #RRGGBB)
 apc64-overlay claim
 apc64-overlay release

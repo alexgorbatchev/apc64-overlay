@@ -136,6 +136,9 @@ enum Command: Equatable {
     case nextStep
     case prevStep
     case clear
+    case point(PointRequest)
+    case pointClear
+    case windows(String?)
     case target
     case state
     case status
@@ -213,6 +216,14 @@ enum Command: Equatable {
             return .success(.prevStep)
         case "clear":
             return .success(.clear)
+        case "point":
+            if args == ["clear"] {
+                return .success(.pointClear)
+            }
+            return PointRequest.parse(args).map { .point($0) }
+        case "windows":
+            guard args.count <= 1 else { return .failure(CmdError("usage: windows [app|window-id]")) }
+            return .success(.windows(args.first))
         case "target":
             return .success(.target)
         case "state":
@@ -539,6 +550,8 @@ final class OverlayModel: ObservableObject {
     @Published private(set) var inputPorts: [String] = []
     @Published private(set) var outputPorts: [String] = []
     @Published private(set) var events: [APC64Event] = []
+    @Published private(set) var screenMarkers: [ScreenMarker] = []
+    let screenEnvironment: ScreenEnvironment
 
     var allHeldControlsForHUD: Set<String> {
         heldControls.union(calibratedHeldPads)
@@ -586,7 +599,14 @@ final class OverlayModel: ObservableObject {
     private var globalWaiters: [CheckedContinuation<APC64GlobalSettings?, Never>] = []
     private var projectWaiters: [UInt8: [CheckedContinuation<APC64Project?, Never>]] = [:]
 
-    init(startServices: Bool = true, autoClaimDAW: Bool = true, runtimeDirectory: URL? = nil, backupsDirectory: URL? = nil) {
+    init(
+        startServices: Bool = true,
+        autoClaimDAW: Bool = true,
+        runtimeDirectory: URL? = nil,
+        backupsDirectory: URL? = nil,
+        screenEnvironment: ScreenEnvironment? = nil
+    ) {
+        self.screenEnvironment = screenEnvironment ?? SystemScreenEnvironment()
         self.runtimeDirectory = runtimeDirectory ?? RuntimePaths.directory()
         self.backupsDirectory = backupsDirectory ?? RuntimePaths.backupsDirectory()
         self.autoClaimDAW = autoClaimDAW
@@ -777,6 +797,25 @@ final class OverlayModel: ObservableObject {
         if name.localizedCaseInsensitiveContains("Custom") { return "Custom" }
         if name.localizedCaseInsensitiveContains("MIDI") { return "MIDI" }
         return name
+    }
+
+    /// Hides a whole screen marker (the user clicked it) and reports it to `events`/`watch`
+    /// subscribers. The marker stays in `screenMarkers` with `hidden` set.
+    func hideScreenMarker(number: Int) {
+        guard let index = screenMarkers.firstIndex(where: { $0.number == number }),
+              !screenMarkers[index].hidden else { return }
+        screenMarkers[index].hidden = true
+        appendEvent(
+            source: "HUD",
+            kind: "marker-hidden",
+            controlId: nil,
+            channel: nil,
+            note: nil,
+            controller: nil,
+            value: number,
+            mode: nil,
+            message: "Screen marker \(number) hidden by click"
+        )
     }
 
     private func appendEvent(
@@ -1053,7 +1092,36 @@ final class OverlayModel: ObservableObject {
         case .clear:
             sequence = nil
             target = Target()
+            screenMarkers = []
             return .ok
+
+        case .point(let request):
+            let number = request.add ? (screenMarkers.last?.number ?? 0) + 1 : 1
+            if request.add && screenMarkers.count >= PointerResolution.maxMarkers {
+                return .error("at most \(PointerResolution.maxMarkers) screen markers; run `point clear` first")
+            }
+            switch PointerResolution.resolve(request, number: number, environment: screenEnvironment) {
+            case .failure(let err):
+                return .error(err.localizedDescription)
+            case .success(let marker):
+                screenMarkers = request.add ? screenMarkers + [marker] : [marker]
+                return .json(["screenMarkers": screenMarkers.map { $0.jsonObject() }])
+            }
+
+        case .pointClear:
+            screenMarkers = []
+            return .ok
+
+        case .windows(let query):
+            var list = screenEnvironment.windows()
+            if let query {
+                if let id = Int(query) {
+                    list = list.filter { $0.id == id }
+                } else {
+                    list = list.filter { $0.owner.lowercased().contains(query.lowercased()) }
+                }
+            }
+            return .json(list.map { $0.jsonObject(scale: screenEnvironment.screen(bestFor: $0.bounds)?.scale) })
 
         case .target:
             return .json(["id": target.id, "instruction": target.instruction])
@@ -1503,6 +1571,9 @@ final class OverlayModel: ObservableObject {
         if let sequence {
             obj["sequence"] = sequence.jsonObject()
         }
+        if !screenMarkers.isEmpty {
+            obj["screenMarkers"] = screenMarkers.map { $0.jsonObject() }
+        }
         if let identity {
             obj["firmware"] = identity.firmware
             obj["serial"] = identity.serial
@@ -1522,6 +1593,7 @@ final class FloatingOverlayWindow: NSWindow {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var window: NSWindow!
     var model: OverlayModel!
+    private var screenPointer: ScreenPointerController?
     private let passiveOnly: Bool
     private var sigIntSource: DispatchSourceSignal?
     private var sigTermSource: DispatchSourceSignal?
@@ -1557,6 +1629,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.setFrame(NSRect(x: frame.maxX - width - 20, y: frame.maxY - height - 20, width: width, height: height), display: true)
         }
         window.orderFrontRegardless()
+        screenPointer = ScreenPointerController(model: model)
         installSignalHandlers()
     }
 
@@ -1689,12 +1762,21 @@ struct CLI {
           step <1..N>                            Jump to step N of active sequence
           next | prev                            Advance or rewind active sequence
           highlight <control-id> [instruction]   Quick single-control highlight
-          clear                                  Clear active highlight or sequence
+          clear                                  Clear active highlight, sequence and screen markers
           target                                 Read active HUD target JSON
           state | status                         Read full proxy, chord, calibration & device state JSON
           events [since-seq]                     Read structured decoded events since seq
           watch [--from <seq>] [--count <N>]     Stream live events as newline-delimited JSON
           calibrate <start|set <bl> <tr>|clear>  Calibrate Note-view pad positions for HUD display
+
+        Screen Pointer (arrows over any app, e.g. openDAW in Chrome; click a marker to hide it):
+          point <x> <y> [--box <W>x<H>] [--window <app|id>] [--px] [--text <t>] [--color <c>] [--add]
+                                                 Point at global screen points, or window-relative
+                                                 points (--window) / screenshot pixels (--window --px);
+                                                 --box outlines a rect whose top-left is x,y; --add keeps
+                                                 earlier markers and numbers them
+          point clear                            Remove all screen markers
+          windows [app|id]                       List on-screen windows with id, bounds and scale
 
         APC64 Proxy & Hardware Control:
           claim | release                        Enable or disable APC64 DAW host mode

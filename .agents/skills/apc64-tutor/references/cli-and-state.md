@@ -33,10 +33,19 @@ Key top-level fields returned by `apc64-overlay state` (alias `status`):
 | `noteCalibration` | `{bottomLeftNote, bottomLeftName, topRightNote, topRightName, colStep, rowStep, layoutGuess, assumed}` (optional) | Active Note-view pad mapping persisted across launches |
 | `stripValues` | `{"1".."8": 0.0..1.0}` | Normalized 14-bit touch-strip positions |
 | `oledLines` | `{"0": string, "1": string}` | Last host-written OLED text rows |
+| `screenMarkers` | `[{number, kind, rect{x,y,width,height}, color, hidden, text?, window?{id, owner, bounds}}]` (optional) | Screen-pointer markers in global display points (`kind` is `point` or `box`; `hidden` once the user clicks the marker away) |
 | `sequence` | `{title, autoAdvance, currentStep, totalSteps, finished, steps[]}` (optional) | Active step list with per-step `observed` and `completed` flags |
 | `latestSeq` | `int` | Monotonic sequence number for `events <seq>` and `watch --from <seq>` |
 | `recentEvents` | `[event]` | Up to 20 most recent events (`seq`, `timestamp`, `source`, `kind`, `message`, plus optional `controlId`, `channel`, `note`, `controller`, `value`, `mode`) |
 | `firmware`, `serial` | `string` (optional) | Populated once `identity` reply is received |
+
+## Screen pointer
+
+- **Coordinates:** global display points have their origin at the primary display's top-left with y growing downward, matching `windows` bounds. `--window <app|id>` makes x,y relative to that window's top-left. It matches the frontmost on-screen window whose owner name contains the text (case-insensitive), or the exact window ID. `--px` (requires `--window`) divides by that display's `scale`, for coordinates measured in a `screencapture -o -l <id>` image.
+- **Validation:** `point` fails with `error:` when no window matches, the target centre lies outside the window or every display, or a 17th marker is added. Failed calls leave existing markers unchanged.
+- **Colors:** `--color` accepts the same names, palette indices, and `#RRGGBB` values as `led`, rendered as exact RGB. Default is `yellow`.
+- **Events:** clicking a marker emits `{source: "HUD", kind: "marker-hidden", value: <number>}`.
+- **`windows`** omits this app's own windows, non-normal layers, and windows smaller than 40×40 points. `title` is present only when macOS exposes it.
 
 ## LEDs, OLED, and touch-strip parameters
 
