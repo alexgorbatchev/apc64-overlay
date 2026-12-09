@@ -3,6 +3,25 @@ import SwiftUI
 import XCTest
 @testable import APC64Overlay
 
+final class MockAPC64Transport: APC64Transport {
+    var sentChannel: [([UInt8], String?)] = []
+    var sentSysEx: [([UInt8], String?)] = []
+    var onSysExSent: (([UInt8]) -> Void)?
+
+    @discardableResult
+    func sendChannelMIDI(_ bytes: [UInt8], portHint: String?) -> Bool {
+        sentChannel.append((bytes, portHint))
+        return true
+    }
+
+    @discardableResult
+    func sendSysEx(_ bytes: [UInt8], portHint: String?) -> Bool {
+        sentSysEx.append((bytes, portHint))
+        onSysExSent?(bytes)
+        return true
+    }
+}
+
 final class APC64OverlayTests: XCTestCase {
     func testNeutralDefaultAndAllVisibleControlIDsValidate() {
         XCTAssertEqual(Target().id, "none")
@@ -34,7 +53,6 @@ final class APC64OverlayTests: XCTestCase {
             XCTAssertLessThanOrEqual(control.displayName.count, 10, "Badge name \(control.displayName) should stay compact")
         }
 
-        // Verify all 64 pads align uniformly and center 4 pads use chamfered shapes
         let firstPad = FaceplateLayout.pad(0, 0)
         let lastPad = FaceplateLayout.pad(7, 7)
         XCTAssertEqual(firstPad.x, 138.557, accuracy: 0.05)
@@ -45,8 +63,6 @@ final class APC64OverlayTests: XCTestCase {
         XCTAssertEqual(FaceplateLayout.control(for: "pad:4,5")?.shape, .chamferedPad(.bottomLeft))
         XCTAssertEqual(FaceplateLayout.control(for: "pad:5,4")?.shape, .chamferedPad(.topRight))
         XCTAssertEqual(FaceplateLayout.control(for: "pad:5,5")?.shape, .chamferedPad(.topLeft))
-
-        // Verify special hardware shapes
         XCTAssertEqual(FaceplateLayout.control(for: "encoder")?.shape, .circle)
         XCTAssertEqual(FaceplateLayout.control(for: "left")?.shape, .cursor(.left))
         XCTAssertEqual(FaceplateLayout.control(for: "right")?.shape, .cursor(.right))
@@ -54,22 +70,168 @@ final class APC64OverlayTests: XCTestCase {
         XCTAssertEqual(FaceplateLayout.control(for: "down")?.shape, .cursor(.down))
     }
 
+    func testProtocolPack7AndSysExRoundTrips() {
+        // 56 raw bytes (Global Settings) -> 64 packed bytes
+        let rawGlobal = (0..<56).map { UInt8(($0 * 37 + 13) & 0xFF) }
+        let packedGlobal = APC64Protocol.pack7(rawGlobal)
+        XCTAssertEqual(packedGlobal.count, 64)
+        XCTAssertTrue(packedGlobal.allSatisfy { $0 <= 0x7F })
+        XCTAssertEqual(APC64Protocol.unpack7(packedGlobal), rawGlobal)
+
+        // 880 raw bytes (Project slot) -> 1006 packed bytes
+        let rawProject = (0..<880).map { UInt8(($0 * 73 + 5) & 0xFF) }
+        let packedProject = APC64Protocol.pack7(rawProject)
+        XCTAssertEqual(packedProject.count, 1006)
+        XCTAssertTrue(packedProject.allSatisfy { $0 <= 0x7F })
+        XCTAssertEqual(APC64Protocol.unpack7(packedProject), rawProject)
+
+        // Global Settings SysEx round-trip
+        var gs = APC64GlobalSettings(rawBytes: [UInt8](repeating: 0, count: 56))
+        gs.deviceMode = 1
+        gs.standaloneSync = 1
+        gs.syncOutMask = 0x03
+        gs.ledLevel = 2
+        let gsFrame = APC64Protocol.encodeGlobalSettings(gs)
+        XCTAssertEqual(gsFrame.prefix(7), [0xF0, 0x47, 0x00, 0x53, 0x18, 0x00, 0x40])
+        if case .globalSettingsReply(let decoded) = APC64Protocol.decodeSysEx(gsFrame) {
+            XCTAssertEqual(decoded.deviceModeName, "standalone")
+            XCTAssertEqual(decoded.standaloneSyncName, "usb")
+            XCTAssertEqual(decoded.ledPercent, 75)
+        } else {
+            XCTFail("Expected globalSettingsReply")
+        }
+
+        // Project Slot 0 SysEx round-trip
+        var projBytes = [UInt8](repeating: 0, count: 880)
+        projBytes[0] = 0 // C
+        projBytes[1] = 1 // poly AT on
+        projBytes[2] = 1 // ch 1
+        projBytes[3] = 3 // octave 3 -> note 36
+        projBytes[4] = 255 // rest R
+        let project = APC64Project(slot: 0, rawBytes: projBytes)
+        let projFrame = APC64Protocol.encodeProject(project)
+        XCTAssertEqual(projFrame.count, 1015)
+        if case .projectReply(let decoded) = APC64Protocol.decodeSysEx(projFrame) {
+            XCTAssertEqual(decoded.slot, 0)
+            XCTAssertEqual(decoded.pads.count, 64)
+            XCTAssertEqual(decoded.strips.count, 8)
+            XCTAssertEqual(decoded.pads[0].controlID, "pad:8,1")
+            XCTAssertEqual(decoded.pads[0].midiNote, 36)
+            XCTAssertTrue(decoded.pads[0].polyAftertouch)
+            XCTAssertEqual(decoded.pads[63].controlID, "pad:1,8")
+        } else {
+            XCTFail("Expected projectReply")
+        }
+
+        // Identity reply decoding (firmware 1.2.1.6)
+        let idReply: [UInt8] = [
+            0xF0, 0x7E, 0x00, 0x06, 0x02, 0x47, 0x53, 0x00, 0x19,
+            0x01, 0x02, 0x01, 0x06,
+            0x00, 0x00, 0x00, 0x00, 0x00,
+        ] + Array("A12345678901234".utf8) + [0x00, 0xF7]
+        if case .identityReply(let id) = APC64Protocol.decodeSysEx(idReply) {
+            XCTAssertEqual(id.firmware, "1.2.1.6")
+            XCTAssertEqual(id.serial, "A12345678901234")
+        } else {
+            XCTFail("Expected identityReply")
+        }
+
+        // OLED encoding
+        let oled = APC64Protocol.oledText(row: 0, text: "STEP SEQ")
+        XCTAssertEqual(oled, [0xF0, 0x47, 0x00, 0x53, 0x10, 0x00, 0x0A, 0x00] + Array("STEP SEQ".utf8) + [0x00, 0xF7])
+    }
+
+    func testMIDIStreamParserHandlesFragmentedSysExClockAndDAWControls() {
+        let parser = MIDIStreamParser()
+
+        // Fragmented mode report with interleaved MIDI clock (0xF8)
+        let part1: [UInt8] = [0xF0, 0x47, 0x00, 0xF8, 0x53]
+        let part2: [UInt8] = [0x19, 0x00, 0x01, 0x06, 0xF7]
+        XCTAssertTrue(parser.feed(part1, isDAWPort: true).isEmpty)
+        XCTAssertEqual(parser.feed(part2, isDAWPort: true), [.padModeReport(.stepSeq)])
+
+        // DAW surface press, release, encoder turn, strip pitch bend
+        let dawBytes: [UInt8] = [
+            0x90, 91, 127, // PLAY press
+            0x80, 91, 0, // PLAY release
+            0xB0, 0x5A, 127, // Encoder CCW (-1)
+            0xE2, 0x00, 0x40, // Strip 3 (ch 3) pitch bend midpoint 8192
+        ]
+        let decoded = parser.feed(dawBytes, isDAWPort: true)
+        XCTAssertEqual(decoded, [
+            .controlPress(controlID: "play", velocity: 127),
+            .controlRelease(controlID: "play"),
+            .encoderTurn(delta: -1),
+            .stripValue(stripIndex: 3, controlID: "strip:left:3", value14Bit: 8192),
+        ])
+
+        // Notes port with velocity + poly aftertouch
+        let notesDecoded = parser.feed([0x90, 60, 110, 0xA0, 60, 88], isDAWPort: false)
+        XCTAssertEqual(notesDecoded, [
+            .noteOn(channel: 1, note: 60, velocity: 110),
+            .polyAftertouch(channel: 1, note: 60, pressure: 88),
+        ])
+    }
+
     @MainActor
-    func testHighlightResetsFeedbackAndStatusExposesIt() {
-        let model = OverlayModel(startServices: false)
-        XCTAssertEqual(model.handle("feedback done").text(), "ok")
-        XCTAssertEqual(model.handle("highlight play Start playback").text(), "ok")
-        XCTAssertTrue(model.handle("status").text().contains("Start playback"))
-        XCTAssertTrue(model.handle("status").text().contains("Waiting for your response"))
-        XCTAssertEqual(model.handle("target").text().contains("\"play\""), true)
-        XCTAssertEqual(model.handle("clear").text(), "ok")
-        XCTAssertEqual(model.target.id, "none")
+    func testProxyCommandsStateEventsAndShutdownRelease() async {
+        let model = OverlayModel(startServices: false, autoClaimDAW: true)
+        let mock = MockAPC64Transport()
+        model.transport = mock
+
+        // Simulate APC64 connecting with all 4 ports
+        model.updatePorts(
+            sources: ["APC64 DAW", "APC64 Notes", "APC64 MIDI", "APC64 Custom"],
+            destinations: ["APC64 DAW", "APC64 Notes", "APC64 MIDI", "APC64 Custom"]
+        )
+        XCTAssertEqual(model.ownership, .activeDAW)
+        XCTAssertTrue(mock.sentSysEx.contains(where: { $0.0 == APC64Protocol.dawModeEnable }))
+
+        // Highlight & clear
+        XCTAssertEqual(model.handle("highlight pad:3,6 Add snare").text(), "ok")
+        XCTAssertTrue(model.handle("target").text().contains("pad:3,6"))
         XCTAssertTrue(model.handle("highlight invalid-id").text().hasPrefix("error:"))
-        XCTAssertTrue(model.handle("feedback invalid").text().hasPrefix("error:"))
-        XCTAssertTrue(model.handle("bogus").text().hasPrefix("error:"))
-        model.updateSourceCount(4)
-        model.record(MIDIEvent(source: "APC64 Notes", message: "Note On ch 1 note 60 vel 100"))
-        XCTAssertTrue(model.handle("activity").text().contains("Note On ch 1 note 60 vel 100"))
+
+        // Mode switch, OLED, LED, Strip LED
+        XCTAssertEqual(model.handle("mode step-seq").text(), "ok")
+        XCTAssertEqual(model.deviceMode, .stepSeq)
+        XCTAssertEqual(model.handle("oled 0 ADD SNARE").text(), "ok")
+        XCTAssertEqual(model.oledLines[0], "ADD SNARE")
+        XCTAssertEqual(model.handle("oled-color 13").text(), "ok")
+        XCTAssertEqual(model.handle("led pad:3,6 13 6").text(), "ok")
+        XCTAssertEqual(model.handle("strip-led 1 1 21 8192").text(), "ok")
+
+        // Ingest incoming hardware presses & notes, then poll events since seq
+        let beforeSeq = model.events.first?.seq ?? 0
+        model.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .controlPress(controlID: "shift", velocity: 127)))
+        model.ingest(MIDIIncoming(source: "APC64 Notes", isDAWPort: false, message: .noteOn(channel: 1, note: 60, velocity: 112)))
+        XCTAssertTrue(model.heldControls.contains("shift"))
+        let eventsText = model.handle("events \(beforeSeq)").text()
+        XCTAssertTrue(eventsText.contains("SHIFT pressed"))
+        XCTAssertTrue(eventsText.contains("Note On C4"))
+
+        // Async identity query with mock hardware reply
+        mock.onSysExSent = { bytes in
+            if bytes == APC64Protocol.identityRequest {
+                Task { @MainActor in
+                    model.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .identityReply(APC64Identity(firmware: "1.2.1.6", serial: "SN001"))))
+                }
+            }
+        }
+        let idResponse = await model.handleAsync("identity")
+        XCTAssertTrue(idResponse.text().contains("1.2.1.6"))
+
+        // State JSON contains full telemetry
+        let stateText = model.handle("state").text()
+        XCTAssertTrue(stateText.contains("\"currentMode\":\"step-seq\""))
+        XCTAssertTrue(stateText.contains("\"dawModeActive\":true"))
+        XCTAssertTrue(stateText.contains("\"firmware\":\"1.2.1.6\""))
+
+        // Clean shutdown sends DAW mode disable
+        mock.sentSysEx.removeAll()
+        model.shutdown()
+        XCTAssertEqual(mock.sentSysEx.last?.0, APC64Protocol.dawModeDisable)
+        XCTAssertEqual(model.ownership, .passive)
     }
 
     @MainActor
@@ -90,10 +252,9 @@ final class APC64OverlayTests: XCTestCase {
         try FileManager.default.createDirectory(at: outputURL, withIntermediateDirectories: true)
 
         _ = NSApplication.shared
-        let model = OverlayModel(startServices: false)
         let resources = AppResourceMonitor(autoStart: false)
 
-        func render(_ name: String, size: NSSize = NSSize(width: 926, height: 544), alignment: Bool = false) throws {
+        func render(_ name: String, model: OverlayModel, size: NSSize = NSSize(width: 938, height: 544), alignment: Bool = false) throws {
             let view = FaceplateView(model: model, resources: resources, showAlignmentOverlay: alignment)
             let hosting = NSHostingView(rootView: view)
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -123,31 +284,34 @@ final class APC64OverlayTests: XCTestCase {
             try data.write(to: outputURL.appendingPathComponent(name))
         }
 
-        try render("01-neutral.png")
-        try render("02-alignment-all-128.png", alignment: true)
+        // 1. Offline neutral HUD
+        let offlineModel = OverlayModel(startServices: false, autoClaimDAW: true)
+        try render("01-offline-neutral.png", model: offlineModel)
 
-        _ = model.handle("highlight pad:3,6 Add the snare on beat 2")
-        try render("03-highlight-pad.png")
+        // 2. Active DAW Host HUD with live telemetry, active mode, held control, strip levels, and tutor target
+        let liveModel = OverlayModel(startServices: false, autoClaimDAW: true)
+        liveModel.transport = MockAPC64Transport()
+        liveModel.updatePorts(
+            sources: ["APC64 DAW", "APC64 Notes", "APC64 MIDI", "APC64 Custom"],
+            destinations: ["APC64 DAW", "APC64 Notes", "APC64 MIDI", "APC64 Custom"]
+        )
+        liveModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .identityReply(APC64Identity(firmware: "1.2.1.6", serial: "SN001"))))
+        liveModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .padModeReport(.stepSeq)))
+        liveModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .stripValue(stripIndex: 1, controlID: "strip:left:1", value14Bit: 11800)))
+        liveModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .stripValue(stripIndex: 2, controlID: "strip:left:2", value14Bit: 6400)))
+        liveModel.ingest(MIDIIncoming(source: "APC64 Notes", isDAWPort: false, message: .noteOn(channel: 1, note: 60, velocity: 112)))
+        liveModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .encoderTurn(delta: 1)))
+        liveModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .controlPress(controlID: "shift", velocity: 127)))
+        liveModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .controlPress(controlID: "play", velocity: 127)))
+        _ = liveModel.handle("highlight pad:3,6 Add the snare on beat 2")
+        try render("02-daw-host-live.png", model: liveModel)
 
-        _ = model.handle("highlight step-seq Switch to Step Sequencer")
-        try render("04-highlight-mode.png")
+        // 3. Compact resized HUD
+        try render("03-compact-live.png", model: liveModel, size: NSSize(width: 798, height: 452))
 
-        _ = model.handle("highlight scene:2 Trigger Probability launch row")
-        try render("05-highlight-scene.png")
-
-        _ = model.handle("highlight track:4 Select Track 4 (1 BAR)")
-        try render("06-highlight-track.png")
-
-        _ = model.handle("highlight encoder Turn to browse presets")
-        try render("07-highlight-encoder.png")
-
-        // Live connected MIDI + Done state + compact narrow width check
-        model.updateSourceCount(4)
-        model.record(MIDIEvent(source: "APC64 Notes", message: "Note On ch 1 note 60 vel 112"))
-        model.record(MIDIEvent(source: "APC64 DAW", message: "CC ch 1 48=96"))
-        _ = model.handle("highlight pad:4,4 Center chamfered pad")
-        _ = model.handle("feedback done")
-        try render("08-connected-activity.png")
-        try render("09-compact-width.png", size: NSSize(width: 786, height: 452))
+        // 4. Passive mode HUD
+        _ = liveModel.handle("release")
+        _ = liveModel.handle("highlight track:4 Select Track 4 (1 BAR)")
+        try render("04-passive-mode.png", model: liveModel)
     }
 }

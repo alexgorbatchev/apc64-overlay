@@ -1,0 +1,629 @@
+import Foundation
+
+enum APC64PadMode: UInt8, Codable, CaseIterable, Equatable {
+    case session = 0
+    case overview = 1
+    case note = 2
+    case chord = 3
+    case drum = 5
+    case stepSeq = 6
+    case project = 8
+    case custom = 9
+
+    var cliName: String {
+        switch self {
+        case .session: return "session"
+        case .overview: return "overview"
+        case .note: return "note"
+        case .chord: return "chord"
+        case .drum: return "drum"
+        case .stepSeq: return "step-seq"
+        case .project: return "project"
+        case .custom: return "custom"
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .session: return "SESSION"
+        case .overview: return "OVERVIEW"
+        case .note: return "NOTE"
+        case .chord: return "CHORD"
+        case .drum: return "DRUM"
+        case .stepSeq: return "STEP SEQ"
+        case .project: return "PROJECT"
+        case .custom: return "CUSTOM"
+        }
+    }
+
+    var controlID: String? {
+        switch self {
+        case .session, .overview: return "session"
+        case .note, .drum: return "note"
+        case .chord: return "chord"
+        case .stepSeq: return "step-seq"
+        case .project: return "project"
+        case .custom: return "custom"
+        }
+    }
+
+    static func parse(_ raw: String) -> APC64PadMode? {
+        switch raw.lowercased() {
+        case "session": return .session
+        case "overview": return .overview
+        case "note": return .note
+        case "chord": return .chord
+        case "drum": return .drum
+        case "step-seq", "step", "stepseq": return .stepSeq
+        case "project": return .project
+        case "custom": return .custom
+        default: return nil
+        }
+    }
+}
+
+struct APC64Identity: Codable, Equatable {
+    let firmware: String
+    let serial: String
+}
+
+struct APC64GlobalSettings: Codable, Equatable {
+    var rawBytes: [UInt8]
+
+    var deviceMode: UInt8 {
+        get { rawBytes.count > 20 ? rawBytes[20] : 0 }
+        set { if rawBytes.count > 20 { rawBytes[20] = newValue } }
+    }
+    var deviceModeName: String { deviceMode == 0 ? "ableton-live" : "standalone" }
+
+    var standaloneSync: UInt8 {
+        get { rawBytes.count > 21 ? rawBytes[21] : 0 }
+        set { if rawBytes.count > 21 { rawBytes[21] = newValue } }
+    }
+    var standaloneSyncName: String {
+        switch standaloneSync {
+        case 0: return "internal"
+        case 1: return "usb"
+        case 2: return "din"
+        default: return "unknown(\(standaloneSync))"
+        }
+    }
+
+    var syncOutMask: UInt8 {
+        get { rawBytes.count > 22 ? rawBytes[22] : 0 }
+        set { if rawBytes.count > 22 { rawBytes[22] = newValue } }
+    }
+
+    var ledLevel: UInt8 {
+        get { rawBytes.count > 55 ? rawBytes[55] : 3 }
+        set { if rawBytes.count > 55 { rawBytes[55] = min(3, newValue) } }
+    }
+    var ledPercent: Int {
+        switch ledLevel {
+        case 0: return 25
+        case 1: return 50
+        case 2: return 75
+        default: return 100
+        }
+    }
+
+    var cvSources: [UInt8] { rawBytes.count >= 31 ? Array(rawBytes[23..<31]) : [] }
+    var cvChannels: [UInt8] { rawBytes.count >= 39 ? Array(rawBytes[31..<39]) : [] }
+    var drumNotes: [UInt8] { rawBytes.count >= 55 ? Array(rawBytes[39..<55]) : [] }
+
+    func jsonObject() -> [String: Any] {
+        [
+            "deviceMode": deviceModeName,
+            "deviceModeRaw": Int(deviceMode),
+            "standaloneSync": standaloneSyncName,
+            "syncOutMask": Int(syncOutMask),
+            "syncOutUSB": (syncOutMask & 0x01) != 0,
+            "syncOutMIDI": (syncOutMask & 0x02) != 0,
+            "ledLevel": Int(ledLevel),
+            "ledPercent": ledPercent,
+            "cvSources": cvSources.map(Int.init),
+            "cvChannels": cvChannels.map(Int.init),
+            "drumNotes": drumNotes.map(Int.init),
+            "rawHex": APC64Protocol.hexString(rawBytes),
+        ]
+    }
+}
+
+struct APC64ProjectPad: Equatable {
+    let index: Int // 0 = bottom-left .. 63 = top-right
+    var noteInOctave: UInt8
+    var polyAftertouch: Bool
+    var channel: UInt8
+    var octave: UInt8
+    var restRGB: [UInt8]
+    var pressedRGB: [UInt8]
+    var outputMask: UInt8
+    var reserved: UInt8
+
+    var midiNote: Int { Int(octave) * 12 + Int(noteInOctave) }
+    var controlID: String { APC64Protocol.padControlID(forHardwareIndex: index) }
+
+    func jsonObject() -> [String: Any] {
+        [
+            "index": index,
+            "controlId": controlID,
+            "noteInOctave": Int(noteInOctave),
+            "octave": Int(octave),
+            "midiNote": midiNote,
+            "channel": Int(channel),
+            "polyAftertouch": polyAftertouch,
+            "restRGB": restRGB.map(Int.init),
+            "pressedRGB": pressedRGB.map(Int.init),
+            "outputMask": Int(outputMask),
+        ]
+    }
+}
+
+struct APC64ProjectStrip: Equatable {
+    let index: Int // 0..7 -> hardware strips 1..8
+    var resolution: UInt8 // 1 = 7-bit, 2 = 14-bit
+    var ccMSB: UInt8
+    var ccLSB: UInt8
+    var reserved3: UInt8
+    var channel: UInt8
+    var reserved5: UInt8
+    var barRGB: [UInt8]
+    var indicatorRGB: [UInt8]
+    var outputMask: UInt8
+    var bipolar: Bool
+
+    var controlID: String { APC64Protocol.stripControlID(forHardwareIndex: index) }
+
+    func jsonObject() -> [String: Any] {
+        [
+            "index": index + 1,
+            "controlId": controlID,
+            "resolution": resolution == 2 ? "14-bit" : "7-bit",
+            "ccMSB": Int(ccMSB),
+            "ccLSB": Int(ccLSB),
+            "channel": Int(channel),
+            "barRGB": barRGB.map(Int.init),
+            "indicatorRGB": indicatorRGB.map(Int.init),
+            "outputMask": Int(outputMask),
+            "bipolar": bipolar,
+        ]
+    }
+}
+
+struct APC64Project: Equatable {
+    let slot: UInt8
+    var rawBytes: [UInt8] // 880 bytes: 64*12 pads + 8*14 strips
+
+    var pads: [APC64ProjectPad] {
+        guard rawBytes.count >= 64 * 12 else { return [] }
+        return (0..<64).map { i in
+            let o = i * 12
+            return APC64ProjectPad(
+                index: i,
+                noteInOctave: rawBytes[o],
+                polyAftertouch: rawBytes[o + 1] != 0,
+                channel: rawBytes[o + 2],
+                octave: rawBytes[o + 3],
+                restRGB: [rawBytes[o + 4], rawBytes[o + 5], rawBytes[o + 6]],
+                pressedRGB: [rawBytes[o + 7], rawBytes[o + 8], rawBytes[o + 9]],
+                outputMask: rawBytes[o + 10],
+                reserved: rawBytes[o + 11]
+            )
+        }
+    }
+
+    var strips: [APC64ProjectStrip] {
+        let base = 64 * 12
+        guard rawBytes.count >= base + 8 * 14 else { return [] }
+        return (0..<8).map { i in
+            let o = base + i * 14
+            return APC64ProjectStrip(
+                index: i,
+                resolution: rawBytes[o],
+                ccMSB: rawBytes[o + 1],
+                ccLSB: rawBytes[o + 2],
+                reserved3: rawBytes[o + 3],
+                channel: rawBytes[o + 4],
+                reserved5: rawBytes[o + 5],
+                barRGB: [rawBytes[o + 6], rawBytes[o + 7], rawBytes[o + 8]],
+                indicatorRGB: [rawBytes[o + 9], rawBytes[o + 10], rawBytes[o + 11]],
+                outputMask: rawBytes[o + 12],
+                bipolar: rawBytes[o + 13] != 0
+            )
+        }
+    }
+
+    func jsonObject() -> [String: Any] {
+        [
+            "slot": Int(slot),
+            "isLiveEditBuffer": slot == 0,
+            "pads": pads.map { $0.jsonObject() },
+            "strips": strips.map { $0.jsonObject() },
+            "rawHex": APC64Protocol.hexString(rawBytes),
+        ]
+    }
+}
+
+enum DecodedHardwareMessage: Equatable {
+    case controlPress(controlID: String, velocity: UInt8)
+    case controlRelease(controlID: String)
+    case stripValue(stripIndex: Int, controlID: String, value14Bit: UInt16)
+    case encoderTurn(delta: Int)
+    case noteOn(channel: UInt8, note: UInt8, velocity: UInt8)
+    case noteOff(channel: UInt8, note: UInt8, velocity: UInt8)
+    case polyAftertouch(channel: UInt8, note: UInt8, pressure: UInt8)
+    case controlChange(channel: UInt8, controller: UInt8, value: UInt8)
+    case pitchBend(channel: UInt8, value14Bit: UInt16)
+    case padModeReport(APC64PadMode)
+    case identityReply(APC64Identity)
+    case globalSettingsReply(APC64GlobalSettings)
+    case projectReply(APC64Project)
+    case rawSysEx(bytes: [UInt8])
+    case otherMIDI(status: UInt8, data1: UInt8, data2: UInt8)
+}
+
+/// Akai APC64 MIDI & SysEx protocol codec (verified against firmware 1.2.1.6 spec).
+enum APC64Protocol {
+    static let manufacturerID: UInt8 = 0x47
+    static let deviceID: UInt8 = 0x00
+    static let productID: UInt8 = 0x53
+
+    // MARK: - 7-bit packing (Projects 0x13/0x14 & Global Settings 0x17/0x18)
+
+    static func pack7(_ raw: [UInt8]) -> [UInt8] {
+        var out: [UInt8] = []
+        out.reserveCapacity(raw.count + (raw.count + 6) / 7)
+        var i = 0
+        while i < raw.count {
+            let groupEnd = min(i + 7, raw.count)
+            var highBits: UInt8 = 0
+            var chunk: [UInt8] = []
+            chunk.reserveCapacity(groupEnd - i)
+            for j in 0..<(groupEnd - i) {
+                let byte = raw[i + j]
+                if (byte & 0x80) != 0 {
+                    highBits |= (1 << UInt8(j))
+                }
+                chunk.append(byte & 0x7F)
+            }
+            out.append(highBits)
+            out.append(contentsOf: chunk)
+            i = groupEnd
+        }
+        return out
+    }
+
+    static func unpack7(_ packed: [UInt8]) -> [UInt8] {
+        var out: [UInt8] = []
+        out.reserveCapacity((packed.count * 7) / 8 + 1)
+        var i = 0
+        while i < packed.count {
+            let highBits = packed[i]
+            i += 1
+            for j in 0..<7 {
+                guard i < packed.count else { break }
+                let low = packed[i] & 0x7F
+                let msb: UInt8 = ((highBits >> UInt8(j)) & 0x01) != 0 ? 0x80 : 0x00
+                out.append(low | msb)
+                i += 1
+            }
+        }
+        return out
+    }
+
+    // MARK: - SysEx Framing
+
+    static func akaiSysEx(command: UInt8, payload: [UInt8]) -> [UInt8] {
+        let lenHi = UInt8((payload.count >> 7) & 0x7F)
+        let lenLo = UInt8(payload.count & 0x7F)
+        var bytes: [UInt8] = [0xF0, manufacturerID, deviceID, productID, command, lenHi, lenLo]
+        bytes.append(contentsOf: payload)
+        bytes.append(0xF7)
+        return bytes
+    }
+
+    static let identityRequest: [UInt8] = [0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7]
+    static let dawModeEnable: [UInt8] = akaiSysEx(command: 0x1C, payload: [0x01])
+    static let dawModeDisable: [UInt8] = akaiSysEx(command: 0x1C, payload: [0x00])
+    static let drumModeDisable: [UInt8] = akaiSysEx(command: 0x1B, payload: [0x00])
+
+    static func padModeRequest(_ mode: APC64PadMode) -> [UInt8] {
+        akaiSysEx(command: 0x19, payload: [mode.rawValue])
+    }
+
+    static func oledText(row: UInt8, text: String) -> [UInt8] {
+        let ascii = text.prefix(14).unicodeScalars.map { scalar -> UInt8 in
+            let v = scalar.value
+            return (v >= 0x20 && v <= 0x7E) ? UInt8(v) : 0x20
+        }
+        var payload: [UInt8] = [row & 0x7F]
+        payload.append(contentsOf: ascii)
+        payload.append(0x00)
+        return akaiSysEx(command: 0x10, payload: payload)
+    }
+
+    static func oledBacklight(color: UInt8) -> [UInt8] {
+        [0xB0, 0x59, color & 0x7F]
+    }
+
+    static func globalSettingsReadRequest() -> [UInt8] {
+        akaiSysEx(command: 0x17, payload: [])
+    }
+
+    static func encodeGlobalSettings(_ settings: APC64GlobalSettings) -> [UInt8] {
+        akaiSysEx(command: 0x18, payload: pack7(settings.rawBytes))
+    }
+
+    static func projectReadRequest(slot: UInt8) -> [UInt8] {
+        akaiSysEx(command: 0x13, payload: [min(24, slot)])
+    }
+
+    static func encodeProject(_ project: APC64Project) -> [UInt8] {
+        var payload: [UInt8] = [min(24, project.slot)]
+        payload.append(contentsOf: pack7(project.rawBytes))
+        return akaiSysEx(command: 0x14, payload: payload)
+    }
+
+    // MARK: - Control <-> MIDI Note/CC Mapping
+
+    /// Hardware pad index 0 = bottom-left (pad:8,1), 63 = top-right (pad:1,8).
+    static func padControlID(forHardwareIndex index: Int) -> String {
+        let clamped = max(0, min(63, index))
+        let rowFromBottom = clamped / 8
+        let col = (clamped % 8) + 1
+        let rowFromTop = 8 - rowFromBottom
+        return "pad:\(rowFromTop),\(col)"
+    }
+
+    static func hardwarePadIndex(row: Int, column: Int) -> UInt8? {
+        guard (1...8).contains(row), (1...8).contains(column) else { return nil }
+        let rowFromBottom = 8 - row
+        return UInt8(rowFromBottom * 8 + (column - 1))
+    }
+
+    static func stripControlID(forHardwareIndex index: Int) -> String {
+        let clamped = max(0, min(7, index))
+        return clamped < 4 ? "strip:left:\(clamped + 1)" : "strip:right:\(clamped - 3)"
+    }
+
+    static func dawNoteToControlID(_ note: UInt8) -> String? {
+        switch note {
+        case 0...63:
+            return padControlID(forHardwareIndex: Int(note))
+        case 64...71:
+            return "track-control:\(Int(note) - 63)"
+        case 72: return "tempo"
+        case 73: return "clear"
+        case 74: return "duplicate"
+        case 75: return "quantize"
+        case 76: return "fixed-length"
+        case 77: return "undo"
+        case 82...89:
+            return stripControlID(forHardwareIndex: Int(note) - 82)
+        case 90: return "encoder"
+        case 91: return "play"
+        case 92: return "record"
+        case 93: return "stop"
+        case 94: return "down"
+        case 95: return "up"
+        case 96: return "left"
+        case 97: return "right"
+        case 100...107:
+            return "track:\(Int(note) - 99)"
+        case 108: return "track-record"
+        case 109: return "track-mute"
+        case 110: return "track-solo"
+        case 111: return "track-stop"
+        case 112...119:
+            return "scene:\(Int(note) - 111)"
+        case 120: return "shift"
+        case 121: return "device"
+        case 122: return "volume"
+        case 123: return "pan"
+        case 124: return "send"
+        case 125: return "channel-strip"
+        case 126: return "off"
+        default:
+            return nil
+        }
+    }
+
+    static func controlIDToDAWNote(_ id: String) -> (note: UInt8, isRGB: Bool)? {
+        if id.hasPrefix("pad:") {
+            let parts = id.dropFirst(4).split(separator: ",")
+            if parts.count == 2, let r = Int(parts[0]), let c = Int(parts[1]), let idx = hardwarePadIndex(row: r, column: c) {
+                return (idx, true)
+            }
+            return nil
+        }
+        if id.hasPrefix("track-control:"), let n = Int(id.dropFirst(14)), (1...8).contains(n) {
+            return (UInt8(63 + n), true)
+        }
+        if id.hasPrefix("track:"), let n = Int(id.dropFirst(6)), (1...8).contains(n) {
+            return (UInt8(99 + n), true)
+        }
+        if id.hasPrefix("scene:"), let n = Int(id.dropFirst(6)), (1...8).contains(n) {
+            return (UInt8(111 + n), false)
+        }
+        let table: [String: UInt8] = [
+            "tempo": 72, "clear": 73, "duplicate": 74, "quantize": 75, "fixed-length": 76, "undo": 77,
+            "encoder": 90, "play": 91, "record": 92, "stop": 93,
+            "down": 94, "up": 95, "left": 96, "right": 97,
+            "track-record": 108, "track-mute": 109, "track-solo": 110, "track-stop": 111,
+            "shift": 120, "device": 121, "volume": 122, "pan": 123, "send": 124, "channel-strip": 125, "off": 126,
+        ]
+        if let note = table[id] {
+            return (note, false)
+        }
+        return nil
+    }
+
+    static func controlLEDMessage(id: String, color: UInt8, behavior: UInt8 = 6) -> [UInt8]? {
+        guard let mapped = controlIDToDAWNote(id) else { return nil }
+        if mapped.isRGB {
+            return [0x90 | (behavior & 0x0F), mapped.note, color & 0x7F]
+        } else {
+            // Single-LED button: off = ch 0 vel 0; states 1..16 = ch (state-1) vel 1
+            if color == 0 {
+                return [0x90, mapped.note, 0x00]
+            }
+            let ch = min(15, behavior)
+            return [0x90 | ch, mapped.note, 0x01]
+        }
+    }
+
+    static func stripLEDModeMessage(strip: Int, mode: UInt8) -> [UInt8]? {
+        guard (1...8).contains(strip) else { return nil }
+        return [0xB0, UInt8(103 + strip), min(4, mode)]
+    }
+
+    static func stripLEDColorMessage(strip: Int, color: UInt8) -> [UInt8]? {
+        guard (1...8).contains(strip) else { return nil }
+        return [0xB0, UInt8(111 + strip), color & 0x7F]
+    }
+
+    static func stripPositionMessage(strip: Int, value14Bit: UInt16) -> [UInt8]? {
+        guard (1...8).contains(strip) else { return nil }
+        let clamped = min(16383, value14Bit)
+        let lsb = UInt8(clamped & 0x7F)
+        let msb = UInt8((clamped >> 7) & 0x7F)
+        return [0xE0 | UInt8(strip - 1), lsb, msb]
+    }
+
+    // MARK: - Incoming Message Decoders
+
+    static func decodeSysEx(_ bytes: [UInt8]) -> DecodedHardwareMessage {
+        guard bytes.first == 0xF0, bytes.last == 0xF7 else {
+            return .rawSysEx(bytes: bytes)
+        }
+
+        // Universal Device Inquiry reply: F0 7E <dev> 06 02 47 53 00 19 <fw0..3> 00..00 <serial> F7
+        if bytes.count >= 15,
+           bytes[1] == 0x7E,
+           bytes[3] == 0x06,
+           bytes[4] == 0x02,
+           bytes[5] == manufacturerID,
+           bytes[6] == productID {
+            let fw = "\(bytes[9]).\(bytes[10]).\(bytes[11]).\(bytes[12])"
+            let serialSlice = bytes.count > 19 ? bytes[18..<(bytes.count - 1)] : bytes[13..<(bytes.count - 1)]
+            let serialBytes = serialSlice.filter { $0 >= 0x20 && $0 <= 0x7E }
+            let serial = String(bytes: serialBytes, encoding: .ascii) ?? ""
+            return .identityReply(APC64Identity(firmware: fw, serial: serial))
+        }
+
+        // Akai APC64 SysEx: F0 47 00 53 <cmd> <len_hi> <len_lo> <payload...> F7
+        if bytes.count >= 8,
+           bytes[1] == manufacturerID,
+           bytes[3] == productID {
+            let cmd = bytes[4]
+            let declaredLen = (Int(bytes[5]) << 7) | Int(bytes[6])
+            let payload = Array(bytes[7..<(bytes.count - 1)])
+            guard payload.count >= declaredLen || cmd == 0x19 else {
+                return .rawSysEx(bytes: bytes)
+            }
+            switch cmd {
+            case 0x19 where payload.count >= 1:
+                if let mode = APC64PadMode(rawValue: payload[0]) {
+                    return .padModeReport(mode)
+                }
+            case 0x18 where payload.count >= 1:
+                let raw = unpack7(payload)
+                return .globalSettingsReply(APC64GlobalSettings(rawBytes: raw))
+            case 0x14 where payload.count >= 2:
+                let slot = payload[0]
+                let raw = unpack7(Array(payload.dropFirst()))
+                return .projectReply(APC64Project(slot: slot, rawBytes: raw))
+            default:
+                break
+            }
+        }
+
+        return .rawSysEx(bytes: bytes)
+    }
+
+    static func decodeChannelMessage(bytes: [UInt8], isDAWPort: Bool) -> DecodedHardwareMessage? {
+        guard !bytes.isEmpty else { return nil }
+        let status = bytes[0]
+        let kind = status & 0xF0
+        let channel = (status & 0x0F) + 1
+        let d1 = bytes.count > 1 ? bytes[1] : 0
+        let d2 = bytes.count > 2 ? bytes[2] : 0
+
+        if isDAWPort {
+            switch kind {
+            case 0x90:
+                if let controlID = dawNoteToControlID(d1) {
+                    return d2 == 0 ? .controlRelease(controlID: controlID) : .controlPress(controlID: controlID, velocity: d2)
+                }
+            case 0x80:
+                if let controlID = dawNoteToControlID(d1) {
+                    return .controlRelease(controlID: controlID)
+                }
+            case 0xB0:
+                if d1 == 0x5A {
+                    // Encoder turn: 1..63 clockwise, 127..65 counter-clockwise
+                    let delta = d2 < 64 ? Int(d2) : Int(d2) - 128
+                    return .encoderTurn(delta: delta)
+                }
+            case 0xE0:
+                if (1...8).contains(channel) {
+                    let val = UInt16(d1) | (UInt16(d2) << 7)
+                    return .stripValue(stripIndex: Int(channel), controlID: stripControlID(forHardwareIndex: Int(channel) - 1), value14Bit: val)
+                }
+            default:
+                break
+            }
+        }
+
+        switch kind {
+        case 0x80:
+            return .noteOff(channel: channel, note: d1, velocity: d2)
+        case 0x90:
+            return d2 == 0 ? .noteOff(channel: channel, note: d1, velocity: 0) : .noteOn(channel: channel, note: d1, velocity: d2)
+        case 0xA0:
+            return .polyAftertouch(channel: channel, note: d1, pressure: d2)
+        case 0xB0:
+            return .controlChange(channel: channel, controller: d1, value: d2)
+        case 0xE0:
+            let val = UInt16(d1) | (UInt16(d2) << 7)
+            return .pitchBend(channel: channel, value14Bit: val)
+        default:
+            return .otherMIDI(status: status, data1: d1, data2: d2)
+        }
+    }
+
+    static func parseHex(_ text: String) -> [UInt8]? {
+        let tokens = text
+            .replacingOccurrences(of: ",", with: " ")
+            .split(whereSeparator: { $0.isWhitespace })
+        if tokens.count == 1, tokens[0].count > 2, tokens[0].count % 2 == 0 {
+            let s = String(tokens[0])
+            var out: [UInt8] = []
+            var idx = s.startIndex
+            while idx < s.endIndex {
+                let next = s.index(idx, offsetBy: 2)
+                guard let byte = UInt8(s[idx..<next], radix: 16) else { return nil }
+                out.append(byte)
+                idx = next
+            }
+            return out
+        }
+        var out: [UInt8] = []
+        for token in tokens {
+            let cleaned = token.hasPrefix("0x") || token.hasPrefix("0X") ? String(token.dropFirst(2)) : String(token)
+            guard let byte = UInt8(cleaned, radix: 16) else { return nil }
+            out.append(byte)
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    static func hexString(_ bytes: [UInt8]) -> String {
+        bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
+    }
+
+    static func noteName(_ note: UInt8) -> String {
+        let names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+        let octave = Int(note) / 12 - 1
+        return "\(names[Int(note) % 12])\(octave)"
+    }
+}

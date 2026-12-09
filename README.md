@@ -1,15 +1,15 @@
 # APC64 Overlay
 
-Native macOS floating guide and passive MIDI observer for the Akai APC64. It stays above other windows, is draggable, and never sends MIDI or changes controller state.
+Native macOS floating visual HUD and full-access CoreMIDI/SysEx proxy for the Akai APC64. Designed for hands-free, voice-driven workflows alongside openDAW or standalone use—stays above other windows, is draggable and resizable, and exposes live controller telemetry and hardware control over a local Unix socket.
 
 ## Quick reference
 
 | Section | Use |
 |---|---|
-| [Run](#run) | Build and launch the overlay |
-| [Control socket](#control-socket) | Script a highlight or read feedback |
-| [Hardware facts](#hardware-facts) | What is known versus deliberately unknown |
-| [References](#references) | Official geometry and mode documentation |
+| [Run](#run) | Build and launch the HUD/proxy |
+| [Control & proxy CLI](#control--proxy-cli) | Query device state/events or drive LEDs, OLED, modes, and SysEx |
+| [Hardware capabilities & limits](#hardware-capabilities--limits) | Verified firmware 1.2.1.6 surface & SysEx boundaries |
+| [References](#references) | Official geometry and protocol specifications |
 
 ## Run
 
@@ -18,36 +18,58 @@ just setup
 just run
 ```
 
-The required independent recipes are `just setup` and `just run`; `just test` and `just check` cover meaningful behavior.
-
-## Control socket
-
-The app listens passively on a user-private Unix socket at `~/Library/Application Support/APC64Overlay/runtime/control.sock` while running. The executable also provides a real client, so scripts do not need to assemble `nc` pipelines:
+By default, the app claims APC64 DAW host mode when an APC64 connects (compatible with openDAW, which uses Web MIDI note/CC ports) and cleanly sends DAW-mode-off on quit, `SIGINT`, `SIGTERM`, or `release`. Pass `--passive` to launch in observe-only mode alongside Ableton Live or Bitwig:
 
 ```sh
-apc64-overlay highlight pad:3,6 "Add the snare"
-apc64-overlay highlight play "Start playback"
-apc64-overlay target
-apc64-overlay status
-apc64-overlay clear
-apc64-overlay activity
-apc64-overlay feedback need-help
+.build/debug/apc64-overlay --passive
 ```
 
-Invalid IDs and malformed commands return explicit `error:` responses. `status` includes the highlighted target, current user feedback, APC64 source/connection counts, and recent source-attributed activity. A new highlight resets feedback to `Waiting for your response`. Control IDs include `pad:1,1` through `pad:8,8`, `play`, `stop`, `record`, `session`, `note`, `chord`, `step-seq`, `project`, `custom`, `track:1` through `track:8`, and `none`. Highlighting is assistant intent only. CoreMIDI activity is separately shown as decoded Note On/Off, CC, or other messages; it is not presented as proof of a physical press or a lit pad.
+The required independent recipes are `just setup` and `just run`; `just test` and `just check` cover protocol, proxy, geometry, and build verification.
 
-## Hardware facts
+## Control & proxy CLI
 
-Verified from the user's setup: macOS enumerated APC64 DAW, Notes, MIDI, and Custom sources; an observed Step Seq playback produced MIDI note 60 on channel 1; note-mode bottom-left pad triggered kick with root C and base octave +3.
+While running, the app listens on a user-private Unix socket at `~/Library/Application Support/APC64Overlay/runtime/control.sock`. The executable is also the CLI client:
 
-Unknown and intentionally not inferred: the complete button/transport message map, which source corresponds to each physical control in every mode, readable LED patterns, saved-step state, and whether a live event came from a physical press, playback, or another host. This app observes all incoming packet statuses/data without filtering to Note On and never writes to the device.
+```sh
+# HUD guidance & state inspection
+apc64-overlay highlight pad:3,6 "Add the snare on beat 2"
+apc64-overlay clear
+apc64-overlay target
+apc64-overlay state
+apc64-overlay events          # recent decoded events with monotonic seq
+apc64-overlay events 42       # only events after seq 42
+
+# APC64 hardware ownership & control (DAW host mode)
+apc64-overlay claim
+apc64-overlay release
+apc64-overlay mode step-seq   # session|overview|note|chord|drum|step-seq|project|custom
+apc64-overlay oled 0 "STEP SEQ"
+apc64-overlay oled-color 13
+apc64-overlay led pad:3,6 13 6
+apc64-overlay led-clear
+apc64-overlay strip-led 1 1 21 8192
+
+# SysEx device queries & raw access
+apc64-overlay identity        # firmware version & serial
+apc64-overlay global          # Global Settings (0x17)
+apc64-overlay project 0       # live edit buffer (0) or saved slots 1..24 (0x13)
+apc64-overlay write-global <56 raw hex bytes>
+apc64-overlay write-project <0..24> <880 raw hex bytes>
+apc64-overlay raw-midi <1..3 hex bytes>
+apc64-overlay raw-sysex <F0 ... F7 hex bytes>
+```
+
+Invalid control IDs and malformed commands return explicit `error:` responses. `state` (and `status`) returns connected ports, ownership mode (`daw-host`, `passive`, `offline`), live pad mode, firmware/serial identity, held controls, live touch-strip positions, OLED text cache, active HUD target, and recent decoded events. Control IDs cover all 128 hardware controls (`pad:1,1`–`pad:8,8`, `session`, `note`, `chord`, `step-seq`, `project`, `custom`, `play`, `stop`, `record`, `scene:1`–`scene:8`, `strip:left:1`–`4`, `strip:right:1`–`4`, `track:1`–`8`, `track-control:1`–`8`, left-column function/mode buttons, `left`/`right`/`up`/`down`, `oled`, `encoder`, and `none`).
+
+## Hardware capabilities & limits
+
+- **Full DAW-port telemetry & output (firmware 1.2.1.6):** In DAW host mode, the proxy receives live pad-mode reports (`0x19`), physical button/transport/track/scene/shift/encoder presses, 14-bit touch-strip positions, and played notes/velocity/poly-aftertouch across all 4 USB MIDI ports (`DAW`, `Notes`, `MIDI`, `Custom`). It can drive Session/button/strip LEDs, OLED text/backlight, programmatic mode switches, Global Settings (`0x17`/`0x18`), and Project slots 0–24 (`0x13`/`0x14`).
+- **openDAW compatibility:** In Note, Chord, Step Seq, and Custom modes, pad notes, velocities, aftertouch, and custom CCs continue flowing to `APC64 Notes` / `APC64 Custom` for openDAW while the proxy retains DAW-port telemetry and control.
+- **Firmware limits:** Step Sequencer patterns/saved steps, Note/Chord scale/root/octave settings, and device-owned pad LEDs outside Session view are not exposed over any documented MIDI or SysEx block on the APC64.
 
 ## References
 
 - [APC64 User Guide, official PDF, page 5](https://cdn.inmusicbrands.com/akai/APC64/APC64%20-%20User%20Guide%20-%20v1.1.pdf#page=5) — front-panel geometry; Step Sequencer pp. 30–38; editor/custom mode pp. 50–60.
-- [apc64-control protocol, sections 4–8](https://github.com/esazhin/apc64-control/blob/main/PROTOCOL-SPEC.md#4-led-control) — host-written Session LEDs versus device-owned Step/Note/Custom LEDs and stored Custom colors; not a passive live LED readback.
-- [apc64-control](https://github.com/esazhin/apc64-control) — useful public DAW-mode reference; Linux/browser-oriented and not a drop-in openDAW integration.
+- [apc64-control protocol specification](https://github.com/esazhin/apc64-control/blob/main/PROTOCOL-SPEC.md) — DAW-mode handshake, surface mappings, LED/OLED control, and 7-bit packed Project/Global SysEx layouts.
 
-No manual, personal logs, screenshots, serials, or machine-specific paths are stored in this repository.
-
-The full face uses neutral pad cells because passive Step Sequencer/Note LED state is not documented as readable. A yellow outline and arrow are assistant guidance, not hardware state. MIDI activity is source-attributed observation only; a known kick note does not prove a physical press.
+No manual PDF, personal logs, screenshots, serials, or machine-specific paths are stored in this repository.

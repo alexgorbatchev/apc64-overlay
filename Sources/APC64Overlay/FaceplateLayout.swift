@@ -376,6 +376,8 @@ struct FaceplateView: View {
     var showAlignmentOverlay: Bool = false
 
     private let accentYellow = Color(red: 1.0, green: 0.84, blue: 0.08)
+    private let liveCyan = Color(red: 0.16, green: 0.84, blue: 0.98)
+    private let modeGreen = Color(red: 0.24, green: 0.85, blue: 0.48)
     private let surfaceBG = Color(red: 0.075, green: 0.082, blue: 0.098)
     private let panelBG = Color(red: 0.105, green: 0.115, blue: 0.135)
     private let borderSubtle = Color.white.opacity(0.11)
@@ -403,6 +405,14 @@ struct FaceplateView: View {
         .foregroundStyle(.white)
     }
 
+    private var statusColor: Color {
+        switch model.ownership {
+        case .activeDAW: return modeGreen
+        case .passive: return accentYellow
+        case .offline: return Color(white: 0.56)
+        }
+    }
+
     private var headerBar: some View {
         HStack(spacing: 10) {
             HStack(spacing: 8) {
@@ -412,11 +422,11 @@ struct FaceplateView: View {
 
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(model.connectionCount > 0 ? Color.green : Color(white: 0.48))
+                        .fill(statusColor)
                         .frame(width: 6, height: 6)
-                    Text("PASSIVE · \(model.connectionCount) SRC")
+                    Text("\(model.ownership.badgeLabel) · \(model.sourceCount) PORT\(model.sourceCount == 1 ? "" : "S")")
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(model.connectionCount > 0 ? Color.green : Color(white: 0.68))
+                        .foregroundStyle(model.ownership == .offline ? Color(white: 0.72) : statusColor)
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
@@ -428,16 +438,17 @@ struct FaceplateView: View {
 
             Text(resources.formattedReadout)
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(Color(white: 0.62))
+                .foregroundStyle(Color(white: 0.66))
                 .lineLimit(1)
                 .frame(minWidth: 170, alignment: .trailing)
 
             Button {
+                model.shutdown()
                 NSApp.terminate(nil)
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color(white: 0.72))
+                    .foregroundStyle(Color(white: 0.76))
                     .frame(width: 22, height: 22)
                     .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
                     .overlay(RoundedRectangle(cornerRadius: 5).stroke(borderSubtle, lineWidth: 1))
@@ -465,6 +476,51 @@ struct FaceplateView: View {
                     RoundedRectangle(cornerRadius: 8)
                         .fill(Color(red: 0.08, green: 0.09, blue: 0.11))
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(borderSubtle))
+                }
+
+                // Live touch strip levels
+                ForEach(1...8, id: \.self) { stripIndex in
+                    if let level = model.stripValues[stripIndex], level > 0.005 {
+                        let id = APC64Protocol.stripControlID(forHardwareIndex: stripIndex - 1)
+                        if let control = FaceplateLayout.control(for: id) {
+                            let scaled = scaleRect(control.rect, by: scale)
+                            let barHeight = max(2, (scaled.height - 4 * scale) * CGFloat(min(1, max(0, level))))
+                            RoundedRectangle(cornerRadius: 1.5 * scale)
+                                .fill(liveCyan.opacity(0.32))
+                                .frame(width: max(2, scaled.width - 4 * scale), height: barHeight)
+                                .position(x: scaled.midX, y: scaled.maxY - 2 * scale - barHeight / 2)
+                        }
+                    }
+                }
+
+                // Active hardware mode indicator (subtle green rim unless it is the yellow tutor target)
+                if let modeID = model.deviceMode?.controlID,
+                   modeID != model.target.id,
+                   let modeControl = FaceplateLayout.control(for: modeID) {
+                    let scaled = scaleRect(modeControl.rect, by: scale)
+                    ControlOutlineShape(kind: modeControl.shape, scale: scale)
+                        .fill(modeGreen.opacity(0.14))
+                        .overlay(
+                            ControlOutlineShape(kind: modeControl.shape, scale: scale)
+                                .stroke(modeGreen.opacity(0.85), lineWidth: max(1.6, 1.4 * scale))
+                        )
+                        .frame(width: scaled.width, height: scaled.height)
+                        .position(x: scaled.midX, y: scaled.midY)
+                }
+
+                // Live physically held controls
+                ForEach(Array(model.heldControls).sorted(), id: \.self) { heldID in
+                    if let heldControl = FaceplateLayout.control(for: heldID) {
+                        let scaled = scaleRect(heldControl.rect, by: scale)
+                        ControlOutlineShape(kind: heldControl.shape, scale: scale)
+                            .fill(liveCyan.opacity(0.14))
+                            .overlay(
+                                ControlOutlineShape(kind: heldControl.shape, scale: scale)
+                                    .stroke(liveCyan, lineWidth: max(1.6, 1.5 * scale))
+                            )
+                            .frame(width: scaled.width, height: scaled.height)
+                            .position(x: scaled.midX, y: scaled.midY)
+                    }
                 }
 
                 if showAlignmentOverlay {
@@ -512,7 +568,7 @@ struct FaceplateView: View {
 
         ZStack {
             ControlOutlineShape(kind: control.shape, scale: scale)
-                .fill(accentYellow.opacity(0.24))
+                .fill(accentYellow.opacity(0.15))
                 .overlay(
                     ControlOutlineShape(kind: control.shape, scale: scale)
                         .stroke(accentYellow, lineWidth: max(2.2, 2.0 * scale))
@@ -571,10 +627,10 @@ struct FaceplateView: View {
     private var sidebar: some View {
         let activeControl = FaceplateLayout.control(for: model.target.id)
         let isTargeted = activeControl != nil
-        let isDone = model.feedback == "done"
 
-        return VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 11) {
+            // 1. Tutor guidance target
+            VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {
                     Text("NEXT CONTROL")
                         .font(.system(size: 10, weight: .bold))
@@ -595,136 +651,141 @@ struct FaceplateView: View {
                 }
 
                 Text(model.target.instruction)
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: 14.5, weight: .bold))
                     .foregroundStyle(isTargeted ? accentYellow : .white)
-                    .lineLimit(4)
-                    .minimumScaleFactor(0.8)
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.82)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(minHeight: 24, alignment: .topLeading)
+                    .frame(minHeight: 22, alignment: .topLeading)
             }
 
             Divider().overlay(borderSubtle)
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("LIVE FEEDBACK")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color(white: 0.66))
-                    .tracking(0.6)
-
+            // 2. Live hardware & proxy state
+            VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {
-                    Image(systemName: feedbackIcon)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(feedbackTint)
-                    Text(feedbackDisplayText)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white)
+                    Text("DEVICE STATE")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color(white: 0.66))
+                        .tracking(0.6)
+                    Spacer()
+                    if model.heldControls.contains("shift") {
+                        Text("SHIFT")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(liveCyan, in: RoundedRectangle(cornerRadius: 3))
+                    }
                 }
 
-                VStack(alignment: .leading, spacing: 5) {
-                    if model.activities.isEmpty {
-                        Text("No MIDI events observed yet")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(Color(white: 0.78))
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        ForEach(Array(model.activities.prefix(3).enumerated()), id: \.element.id) { index, event in
-                            Text("\(event.source): \(event.message)")
+                VStack(spacing: 5) {
+                    HStack(spacing: 6) {
+                        telemetryCell(
+                            label: "MODE",
+                            value: model.deviceMode?.displayName ?? "—",
+                            tint: model.deviceMode != nil ? modeGreen : Color(white: 0.62)
+                        )
+                        telemetryCell(
+                            label: "PROXY",
+                            value: model.ownership.badgeLabel,
+                            tint: statusColor
+                        )
+                    }
+                    HStack(spacing: 6) {
+                        telemetryCell(
+                            label: "PORTS",
+                            value: "\(model.sourceCount) IN · \(model.destinationCount) OUT",
+                            tint: Color(white: 0.86)
+                        )
+                        telemetryCell(
+                            label: "FIRMWARE",
+                            value: model.identity?.firmware ?? "—",
+                            tint: Color(white: 0.86)
+                        )
+                    }
+                }
+            }
+
+            Divider().overlay(borderSubtle)
+
+            // 3. Live decoded event stream (hands-free telemetry)
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 6) {
+                    Text("LIVE EVENTS")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color(white: 0.66))
+                        .tracking(0.6)
+                    Spacer()
+                    Text(model.events.first.map { "#\($0.seq)" } ?? "QUIET")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(white: 0.68))
+                }
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        if model.events.isEmpty {
+                            Text("Listening for APC64 MIDI & SysEx")
                                 .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(index == 0 ? Color.white : Color(white: 0.72))
-                                .lineLimit(2)
+                                .foregroundStyle(Color(white: 0.72))
                                 .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            ForEach(Array(model.events.prefix(16).enumerated()), id: \.element.id) { index, event in
+                                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                    Text(event.source)
+                                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(sourceTint(event.source))
+                                        .frame(width: 36, alignment: .leading)
+                                        .lineLimit(1)
+                                    Text(event.message)
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(index == 0 ? Color.white : Color(white: max(0.56, 0.82 - Double(index) * 0.03)))
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                }
+                            }
                         }
                     }
-
-                    Text("\(model.sourceCount) APC64 source(s) connected")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(Color(white: 0.70))
-                        .padding(.top, 2)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(8)
                 .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(borderSubtle, lineWidth: 1))
             }
-
-            Spacer(minLength: 8)
-
-            HStack(spacing: 8) {
-                Button {
-                    _ = model.handle("feedback done")
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(isDone ? Color.green : (isTargeted ? .black : .white))
-                        Text("Done")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(isDone ? .white : (isTargeted ? .black : .white))
-                    }
-                    .frame(width: 84, height: 30)
-                    .background(
-                        isDone
-                            ? Color.green.opacity(0.20)
-                            : (isTargeted ? accentYellow : Color.white.opacity(0.09)),
-                        in: RoundedRectangle(cornerRadius: 6)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(
-                                isDone
-                                    ? Color.green.opacity(0.65)
-                                    : (isTargeted ? Color.clear : Color.white.opacity(0.22)),
-                                lineWidth: 1
-                            )
-                    )
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    _ = model.handle("feedback need-help")
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "questionmark.circle")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text("Need help")
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 30)
-                    .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.22), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-            }
         }
         .padding(12)
-        .frame(width: 224, alignment: .leading)
+        .frame(width: 236, alignment: .leading)
         .background(panelBG, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(borderSubtle, lineWidth: 1))
     }
 
-    private var feedbackDisplayText: String {
-        switch model.feedback {
-        case "done": return "Marked done"
-        case "need-help": return "Help requested"
-        default: return model.feedback
+    private func telemetryCell(label: String, value: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.system(size: 8.5, weight: .bold))
+                .foregroundStyle(Color(white: 0.58))
+                .tracking(0.4)
+            Text(value)
+                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(tint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 5))
+        .overlay(RoundedRectangle(cornerRadius: 5).stroke(borderSubtle, lineWidth: 1))
     }
 
-    private var feedbackIcon: String {
-        switch model.feedback {
-        case "done": return "checkmark.circle.fill"
-        case "need-help": return "exclamationmark.triangle.fill"
-        default: return "clock"
-        }
-    }
-
-    private var feedbackTint: Color {
-        switch model.feedback {
-        case "done": return .green
-        case "need-help": return .orange
-        default: return Color(white: 0.65)
+    private func sourceTint(_ source: String) -> Color {
+        switch source {
+        case "DAW": return liveCyan
+        case "Notes": return accentYellow
+        case "Custom": return Color(red: 0.78, green: 0.56, blue: 1.0)
+        case "Proxy": return modeGreen
+        default: return Color(white: 0.72)
         }
     }
 }
