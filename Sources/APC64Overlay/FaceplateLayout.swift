@@ -792,6 +792,20 @@ struct FaceplateView: View {
                     }
 
                     Button {
+                        Task { await model.toggleManualByUser() }
+                    } label: {
+                        Image(systemName: model.manualView == nil ? "book.closed" : "book.fill")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(model.manualView == nil ? Color(white: 0.76) : accentYellow)
+                            .frame(width: 20, height: 20)
+                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
+                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(borderSubtle, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .help(model.manualView == nil ? "Open the APC64 User Guide" : "Close the APC64 User Guide")
+                    .accessibilityLabel(model.manualView == nil ? "Open manual" : "Close manual")
+
+                    Button {
                         model.shutdown()
                         NSApp.terminate(nil)
                     } label: {

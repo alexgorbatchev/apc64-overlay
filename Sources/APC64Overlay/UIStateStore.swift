@@ -1,0 +1,112 @@
+import AppKit
+import Foundation
+
+/// A window frame in Cocoa screen coordinates (bottom-left origin), as `NSWindow.frame` reports.
+struct StoredRect: Codable, Equatable {
+    var x: Double
+    var y: Double
+    var width: Double
+    var height: Double
+
+    init(_ rect: CGRect) {
+        x = Double(rect.minX)
+        y = Double(rect.minY)
+        width = Double(rect.width)
+        height = Double(rect.height)
+    }
+
+    var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+
+    /// The frame if at least a 60x40-point piece of it is still on one of `screens`
+    /// (displays can be unplugged or rearranged between launches).
+    func usable(on screens: [CGRect]) -> CGRect? {
+        let frame = rect
+        guard frame.width > 0, frame.height > 0 else { return nil }
+        let visible = screens.contains { screen in
+            let overlap = screen.intersection(frame)
+            return !overlap.isNull && overlap.width >= 60 && overlap.height >= 40
+        }
+        return visible ? frame : nil
+    }
+}
+
+/// Window layout and viewer state restored on the next launch.
+struct UIState: Codable, Equatable {
+    var hudFrame: StoredRect?
+    var manualFrame: StoredRect?
+    var manualOpen = false
+    var manualPage: Int?
+}
+
+/// Persists `UIState` as JSON under the XDG state directory
+/// (`$XDG_STATE_HOME/apc64-overlay/ui-state.json`, default `~/.local/state`).
+/// A store without a URL keeps state in memory only (tests, previews).
+@MainActor
+final class UIStateStore {
+    let url: URL?
+    private(set) var state: UIState
+
+    init(url: URL?) {
+        self.url = url
+        if let url, let data = try? Data(contentsOf: url), let decoded = try? JSONDecoder().decode(UIState.self, from: data) {
+            state = decoded
+        } else {
+            state = UIState()
+        }
+    }
+
+    static func memory() -> UIStateStore { UIStateStore(url: nil) }
+
+    /// `$XDG_STATE_HOME` when it is an absolute path (as the spec requires), else `~/.local/state`.
+    nonisolated static func defaultURL(environment: [String: String] = ProcessInfo.processInfo.environment, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+        let base: URL
+        if let xdg = environment["XDG_STATE_HOME"], xdg.hasPrefix("/") {
+            base = URL(fileURLWithPath: xdg, isDirectory: true)
+        } else {
+            base = home.appendingPathComponent(".local/state", isDirectory: true)
+        }
+        return base.appendingPathComponent("apc64-overlay/ui-state.json")
+    }
+
+    func update(_ mutate: (inout UIState) -> Void) {
+        var next = state
+        mutate(&next)
+        guard next != state else { return }
+        state = next
+        save()
+    }
+
+    private func save() {
+        guard let url else { return }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(state).write(to: url, options: .atomic)
+        } catch {
+            fputs("apc64-overlay: cannot save UI state to \(url.path): \(error.localizedDescription)\n", stderr)
+        }
+    }
+}
+
+/// Saves a window's frame to the store whenever the user moves or resizes it.
+@MainActor
+final class WindowFrameTracker {
+    private var observers: [NSObjectProtocol] = []
+
+    init(window: NSWindow, save: @escaping (CGRect) -> Void) {
+        let names: [Notification.Name] = [NSWindow.didMoveNotification, NSWindow.didEndLiveResizeNotification, NSWindow.didResizeNotification]
+        observers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak window] _ in
+                MainActor.assumeIsolated {
+                    guard let window, window.isVisible else { return }
+                    save(window.frame)
+                }
+            }
+        }
+    }
+
+    deinit {
+        observers.forEach(NotificationCenter.default.removeObserver)
+    }
+}

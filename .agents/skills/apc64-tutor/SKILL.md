@@ -1,10 +1,10 @@
 ---
 name: apc64-tutor
-description: Use when tutoring, coaching, or guiding a user hands-free on an Akai APC64 with apc64-overlay, including setting up visual HUD cues or multi-step sequences, pointing at on-screen DAW or app controls such as openDAW in a browser, inspecting live controller state or chords, streaming MIDI events, calibrating Note-mode pads, driving hardware LEDs, OLED, or modes, or performing guarded SysEx edits.
+description: Use when tutoring, coaching, or guiding a user hands-free on an Akai APC64 with apc64-overlay, including setting up visual HUD cues or multi-step sequences, pointing at on-screen DAW or app controls such as openDAW in a browser, looking up or showing pages of the APC64 user guide or manual, inspecting live controller state or chords, streaming MIDI events, calibrating Note-mode pads, driving hardware LEDs, OLED, or modes, or performing guarded SysEx edits.
 author: alexgorbatchev
 metadata:
   created_on: 2026-12-09 11:23
-  last_modified: 2026-12-09 11:42
+  last_modified: 2026-12-09 12:50
   status: current
 ---
 
@@ -20,7 +20,7 @@ Load [CLI contract and state schema](references/cli-and-state.md) before constru
 
 ## Hands-free voice tutoring loop
 
-The user's hands stay on the APC64 and communication is over voice. The HUD has no interactive confirmation buttons (only Quit); never instruct the user to click anything in the HUD.
+The user's hands stay on the APC64 and communication is over voice. The HUD has no interactive confirmation buttons (only Manual and Quit); never instruct the user to click anything in the HUD to confirm a step.
 
 - **Single cues:** use `apc64-overlay show <ctrl...> [--hold <ctrl>] [--color <c>] [--oled <t>] [--text <t>] [--expect <t>]`.
 - **Multi-step drills:** build incrementally so an error on step N never discards earlier steps:
@@ -45,6 +45,16 @@ Never describe a software control's location in prose ("the white key labeled C3
 Clicking any part of a marker (ring or box, arrow, or label) hides that whole marker, and a `marker-hidden` event (with `value` set to the marker number) reaches `watch`/`events`. Treat it as "seen, out of my way", not as a request to re-point. Markers swallow clicks, so the user must hide one before clicking the control under it. Say so when the next step is a click on the marked spot. Everything outside markers is click-through.
 
 The markers are only a display. Software clicks are not observable, so confirm them by voice or by checking the app.
+
+## Using the user guide
+
+Look facts up in the official APC64 User Guide instead of the web or memory, and show the user the page rather than reading it aloud at length. Page numbers are PDF pages (1–66), which match the guide's printed page numbers.
+
+- **First use:** if a `manual` command reports `manual not installed`, run `apc64-overlay manual fetch`. It downloads the guide and verifies it against a pinned checksum. A checksum mismatch means Akai published a new revision; report it rather than working around it.
+- **Find:** `manual search <phrase>` returns one line per page (`p.30 (3×): matching line`). Then read only the pages you need with `manual text <page>`.
+- **Look:** `manual image <page> [--find <phrase>]` writes a PNG and returns its path; read it when layout matters (pad tables, front-panel diagrams). Its pixels divided by `scale` give page points for `--box x,y,w,h`.
+- **Show the user:** `manual show <page> --find "<phrase>" --text "<what to look at>"` opens a floating viewer with the phrase highlighted. `--find` prefers exact-case, whole-word matches, so use the guide's own capitalisation (`"STEP SEQ"` for the button). A phrase missing from the page fails with `error:`. Close it with `manual hide` when the step is done.
+- **Know what the user sees:** while the viewer is open, `state` has `manualPage.page`. The user can open it from the HUD's book button, flip pages with ←/→ or h/l after clicking it, resize it, or close it. These raise `manual-opened`, `manual-page` and `manual-closed` events (`value` is the page number). Highlights and caption apply only to the page you showed and return when the user flips back to it. The viewer's position, size and page persist across restarts.
 
 ## Observing hardware and evaluating chords
 

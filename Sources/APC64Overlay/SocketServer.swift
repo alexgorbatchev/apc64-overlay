@@ -9,6 +9,13 @@ enum RuntimePaths {
         return url
     }
 
+    /// Cached official user guide and page renders (never inside the repository). Created on
+    /// first install, not here.
+    static func manualDirectory() -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("APC64Overlay/manual", isDirectory: true)
+    }
+
     static func backupsDirectory() -> URL {
         let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("APC64Overlay/backups", isDirectory: true)

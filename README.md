@@ -63,6 +63,16 @@ apc64-overlay point 120 80 --window chrome --box 40x24 --text "Kick, beat 1"
 apc64-overlay point 412 300 --window 4242 --px --box 36x28 --add   # pixels from `screencapture -o -l 4242`
 apc64-overlay point clear            # `clear` also removes markers
 
+# Official User Guide: downloaded once, checksum-verified, cached outside the repo.
+# The viewer (also opened by the HUD's book button) flips with ←/→ or h/l, resizes with locked aspect,
+# and remembers its place in $XDG_STATE_HOME/apc64-overlay/ui-state.json.
+apc64-overlay manual fetch           # or: manual fetch --from <local copy of the PDF>
+apc64-overlay manual search "send to usb"
+apc64-overlay manual text 31
+apc64-overlay manual image 30 --find "STEP SEQ"           # PNG path for agents to inspect
+apc64-overlay manual show 30 --find "STEP SEQ" --text "Press STEP SEQ"
+apc64-overlay manual hide
+
 # APC64 hardware ownership & control (colors accept 0..127, named colors, or #RRGGBB)
 apc64-overlay claim
 apc64-overlay release

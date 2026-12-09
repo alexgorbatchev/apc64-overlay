@@ -138,6 +138,7 @@ enum Command: Equatable {
     case clear
     case point(PointRequest)
     case pointClear
+    case manual(ManualCommand)
     case windows(String?)
     case target
     case state
@@ -221,6 +222,8 @@ enum Command: Equatable {
                 return .success(.pointClear)
             }
             return PointRequest.parse(args).map { .point($0) }
+        case "manual":
+            return ManualCommand.parse(args).map { .manual($0) }
         case "windows":
             guard args.count <= 1 else { return .failure(CmdError("usage: windows [app|window-id]")) }
             return .success(.windows(args.first))
@@ -501,12 +504,16 @@ struct CmdError: Error, LocalizedError {
 enum Response {
     case ok
     case json(Any)
+    /// Raw text for agents (e.g. manual pages), cheaper to read than JSON-escaped strings.
+    case plain(String)
     case error(String)
 
     func text() -> String {
         switch self {
         case .ok:
             return "ok"
+        case .plain(let text):
+            return text
         case .error(let m):
             return "error: \(m)"
         case .json(let value):
@@ -551,7 +558,11 @@ final class OverlayModel: ObservableObject {
     @Published private(set) var outputPorts: [String] = []
     @Published private(set) var events: [APC64Event] = []
     @Published private(set) var screenMarkers: [ScreenMarker] = []
+    @Published private(set) var manualView: ManualView?
     let screenEnvironment: ScreenEnvironment
+    let manual: ManualLibrary
+    let uiState: UIStateStore
+    private var manualAnchor: (page: Int, highlights: [CGRect], caption: String?)?
 
     var allHeldControlsForHUD: Set<String> {
         heldControls.union(calibratedHeldPads)
@@ -604,9 +615,14 @@ final class OverlayModel: ObservableObject {
         autoClaimDAW: Bool = true,
         runtimeDirectory: URL? = nil,
         backupsDirectory: URL? = nil,
-        screenEnvironment: ScreenEnvironment? = nil
+        screenEnvironment: ScreenEnvironment? = nil,
+        manual: ManualLibrary? = nil,
+        uiState: UIStateStore? = nil
     ) {
         self.screenEnvironment = screenEnvironment ?? SystemScreenEnvironment()
+        self.manual = manual ?? ManualLibrary(directory: RuntimePaths.manualDirectory())
+        // Only the running app persists layout; models built for tests stay in memory.
+        self.uiState = uiState ?? (startServices ? UIStateStore(url: UIStateStore.defaultURL()) : .memory())
         self.runtimeDirectory = runtimeDirectory ?? RuntimePaths.directory()
         self.backupsDirectory = backupsDirectory ?? RuntimePaths.backupsDirectory()
         self.autoClaimDAW = autoClaimDAW
@@ -799,6 +815,121 @@ final class OverlayModel: ObservableObject {
         return name
     }
 
+    private func handleManual(_ command: ManualCommand) throws -> Response {
+        switch command {
+        case .status:
+            var status = manual.statusJSON()
+            if let manualView { status["showing"] = manualView.jsonObject() }
+            return .json(status)
+        case .fetch:
+            return .error("manual fetch runs asynchronously")
+        case .search(let query, let limit):
+            let hits = try manual.search(query, limit: limit)
+            guard !hits.isEmpty else { return .plain("no matches for \"\(query)\"") }
+            return .plain(hits.map { "p.\($0.page) (\($0.matches)×): \($0.snippet)" }.joined(separator: "\n"))
+        case .text(let page):
+            return .plain(try manual.text(page: page))
+        case .image(let page, let spec, let scale, let out):
+            let boxes = try manual.highlights(spec, onPage: page)
+            let image = try manual.render(page: page, scale: CGFloat(scale), highlights: boxes)
+            let url = out.map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) }
+                ?? manual.rendersDirectory.appendingPathComponent("page-\(page).png")
+            try manual.writePNG(image, to: url)
+            return .json([
+                "page": page,
+                "path": url.path,
+                "width": image.width,
+                "height": image.height,
+                "scale": scale,
+                "highlights": boxes.map(ScreenPointerJSON.rect),
+            ])
+        case .show(let page, let spec, let caption):
+            let boxes = try manual.highlights(spec, onPage: page)
+            manualAnchor = (page, boxes, caption)
+            try presentManual(page: page)
+            return .json(manualView?.jsonObject() ?? [:])
+        case .hide:
+            hideManual(byUser: false)
+            return .ok
+        }
+    }
+
+    /// Renders `page` into the viewer. The page an agent asked for (the anchor) keeps its
+    /// highlights and caption when the user flips back to it.
+    private func presentManual(page: Int) throws {
+        let anchored = manualAnchor?.page == page
+        let boxes = anchored ? manualAnchor?.highlights ?? [] : []
+        manualView = ManualView(
+            page: page,
+            caption: anchored ? manualAnchor?.caption : nil,
+            highlights: boxes,
+            pageSize: try manual.pageSize(page),
+            image: try manual.render(page: page, scale: 2, highlights: boxes)
+        )
+        uiState.update {
+            $0.manualOpen = true
+            $0.manualPage = page
+        }
+    }
+
+    /// Flips the open viewer by `delta` pages (keyboard), clamped to the guide, and reports
+    /// the new page to `events`/`watch`.
+    func turnManualPage(by delta: Int) {
+        guard let current = manualView?.page, let count = manual.document?.pageCount else { return }
+        let next = min(max(current + delta, 1), count)
+        guard next != current, (try? presentManual(page: next)) != nil else { return }
+        appendEvent(source: "HUD", kind: "manual-page", controlId: nil, channel: nil, note: nil, controller: nil, value: next, mode: nil, message: "Manual turned to page \(next) by user")
+    }
+
+    /// HUD button: closes the viewer, or opens it at the last viewed page (page 1 the first
+    /// time), downloading the guide first if needed.
+    func toggleManualByUser() async {
+        if manualView != nil {
+            hideManual(byUser: true)
+            return
+        }
+        if manual.document == nil {
+            do {
+                try await manual.fetch(from: nil)
+            } catch {
+                appendEvent(source: "HUD", kind: "manual-error", controlId: nil, channel: nil, note: nil, controller: nil, value: nil, mode: nil, message: "Manual download failed: \(error.localizedDescription)")
+                return
+            }
+        }
+        let page = min(max(uiState.state.manualPage ?? 1, 1), manual.document?.pageCount ?? 1)
+        guard (try? presentManual(page: page)) != nil else { return }
+        appendEvent(source: "HUD", kind: "manual-opened", controlId: nil, channel: nil, note: nil, controller: nil, value: page, mode: nil, message: "Manual opened at page \(page) by user")
+    }
+
+    /// Reopens the viewer at the saved page when it was open at the last quit.
+    func restoreSavedManual() {
+        guard uiState.state.manualOpen, let page = uiState.state.manualPage, manual.document != nil else { return }
+        if (try? presentManual(page: page)) == nil {
+            uiState.update { $0.manualOpen = false }
+        }
+    }
+
+    /// Closes the manual viewer. A close by the user is reported to `events`/`watch`.
+    func hideManual(byUser: Bool) {
+        guard let page = manualView?.page else { return }
+        manualView = nil
+        manualAnchor = nil
+        uiState.update { $0.manualOpen = false }
+        if byUser {
+            appendEvent(
+                source: "HUD",
+                kind: "manual-closed",
+                controlId: nil,
+                channel: nil,
+                note: nil,
+                controller: nil,
+                value: page,
+                mode: nil,
+                message: "Manual page \(page) closed by user"
+            )
+        }
+    }
+
     /// Hides a whole screen marker (the user clicked it) and reports it to `events`/`watch`
     /// subscribers. The marker stays in `screenMarkers` with `hidden` set.
     func hideScreenMarker(number: Int) {
@@ -989,6 +1120,13 @@ final class OverlayModel: ObservableObject {
                 return await guardedProjectStrip(slot: slot, strip: strip, patch: patch)
             case .backup(let allSlots):
                 return await runBackup(allSlots: allSlots)
+            case .manual(.fetch(let path)):
+                do {
+                    try await manual.fetch(from: path)
+                    return .json(manual.statusJSON())
+                } catch {
+                    return .error(error.localizedDescription)
+                }
             default:
                 return handleSync(command)
             }
@@ -1093,7 +1231,15 @@ final class OverlayModel: ObservableObject {
             sequence = nil
             target = Target()
             screenMarkers = []
+            hideManual(byUser: false)
             return .ok
+
+        case .manual(let command):
+            do {
+                return try handleManual(command)
+            } catch {
+                return .error(error.localizedDescription)
+            }
 
         case .point(let request):
             let number = request.add ? (screenMarkers.last?.number ?? 0) + 1 : 1
@@ -1574,6 +1720,9 @@ final class OverlayModel: ObservableObject {
         if !screenMarkers.isEmpty {
             obj["screenMarkers"] = screenMarkers.map { $0.jsonObject() }
         }
+        if let manualView {
+            obj["manualPage"] = manualView.jsonObject()
+        }
         if let identity {
             obj["firmware"] = identity.firmware
             obj["serial"] = identity.serial
@@ -1594,6 +1743,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var window: NSWindow!
     var model: OverlayModel!
     private var screenPointer: ScreenPointerController?
+    private var manualPanel: ManualPanelController?
+    private var hudTracker: WindowFrameTracker?
     private let passiveOnly: Bool
     private var sigIntSource: DispatchSourceSignal?
     private var sigTermSource: DispatchSourceSignal?
@@ -1625,11 +1776,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         window.contentView = hostingView
-        if let frame = NSScreen.main?.visibleFrame {
+        let screens = NSScreen.screens.map(\.visibleFrame)
+        if let saved = model.uiState.state.hudFrame?.usable(on: screens) {
+            window.setFrame(saved, display: true)
+        } else if let frame = NSScreen.main?.visibleFrame {
             window.setFrame(NSRect(x: frame.maxX - width - 20, y: frame.maxY - height - 20, width: width, height: height), display: true)
         }
         window.orderFrontRegardless()
+        hudTracker = WindowFrameTracker(window: window) { [weak model] frame in
+            model?.uiState.update { $0.hudFrame = StoredRect(frame) }
+        }
         screenPointer = ScreenPointerController(model: model)
+        manualPanel = ManualPanelController(model: model, anchor: { [weak window] in window?.frame })
+        model.restoreSavedManual()
         installSignalHandlers()
     }
 
@@ -1762,7 +1921,7 @@ struct CLI {
           step <1..N>                            Jump to step N of active sequence
           next | prev                            Advance or rewind active sequence
           highlight <control-id> [instruction]   Quick single-control highlight
-          clear                                  Clear active highlight, sequence and screen markers
+          clear                                  Clear highlight, sequence, screen markers and manual page
           target                                 Read active HUD target JSON
           state | status                         Read full proxy, chord, calibration & device state JSON
           events [since-seq]                     Read structured decoded events since seq
@@ -1777,6 +1936,16 @@ struct CLI {
                                                  earlier markers and numbers them
           point clear                            Remove all screen markers
           windows [app|id]                       List on-screen windows with id, bounds and scale
+
+        User Guide (official PDF, cached outside the repo; pages are 1-based PDF pages):
+          manual status | fetch [--from <pdf>]   Show install state / download and verify the guide
+          manual search <query> [--limit N]      Pages containing a phrase, with the matching line
+          manual text <page>                     Plain text of one page
+          manual image <page> [--find <t>]... [--box x,y,w,h]... [--scale N] [--out <png>]
+                                                 Render a page PNG (boxes in page points, top-left)
+          manual show <page> [--find <t>]... [--box x,y,w,h]... [--text <caption>]
+                                                 Show the page to the user with highlights
+          manual hide                            Close the manual viewer
 
         APC64 Proxy & Hardware Control:
           claim | release                        Enable or disable APC64 DAW host mode

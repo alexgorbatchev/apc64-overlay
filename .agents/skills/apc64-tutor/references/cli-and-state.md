@@ -34,6 +34,7 @@ Key top-level fields returned by `apc64-overlay state` (alias `status`):
 | `stripValues` | `{"1".."8": 0.0..1.0}` | Normalized 14-bit touch-strip positions |
 | `oledLines` | `{"0": string, "1": string}` | Last host-written OLED text rows |
 | `screenMarkers` | `[{number, kind, rect{x,y,width,height}, color, hidden, text?, window?{id, owner, bounds}}]` (optional) | Screen-pointer markers in global display points (`kind` is `point` or `box`; `hidden` once the user clicks the marker away) |
+| `manualPage` | `{page, highlights[rect], caption?}` (optional) | User-guide page open in the viewer; highlight rects are page points, top-left origin |
 | `sequence` | `{title, autoAdvance, currentStep, totalSteps, finished, steps[]}` (optional) | Active step list with per-step `observed` and `completed` flags |
 | `latestSeq` | `int` | Monotonic sequence number for `events <seq>` and `watch --from <seq>` |
 | `recentEvents` | `[event]` | Up to 20 most recent events (`seq`, `timestamp`, `source`, `kind`, `message`, plus optional `controlId`, `channel`, `note`, `controller`, `value`, `mode`) |
@@ -46,6 +47,13 @@ Key top-level fields returned by `apc64-overlay state` (alias `status`):
 - **Colors:** `--color` accepts the same names, palette indices, and `#RRGGBB` values as `led`, rendered as exact RGB. Default is `yellow`.
 - **Events:** clicking a marker emits `{source: "HUD", kind: "marker-hidden", value: <number>}`.
 - **`windows`** omits this app's own windows, non-normal layers, and windows smaller than 40×40 points. `title` is present only when macOS exposes it.
+
+## User guide
+
+- **Storage:** the guide is cached at `~/Library/Application Support/APC64Overlay/manual/`, and `manual image` writes `renders/page-<n>.png` there unless `--out` is given. `manual status` reports `installed`, `pages`, `path`, and `showing` (the open page).
+- **Output:** `manual search` and `manual text` print plain text, not JSON. `search` prints `no matches for "<query>"` when nothing matches, and `--limit` defaults to 10 pages.
+- **Highlights:** `--find` resolves on the requested page only, and repeated `--find`/`--box` flags combine. Boxes outside the page fail.
+- **Viewer state:** window frames, the open page, and whether the viewer is open persist in `$XDG_STATE_HOME/apc64-overlay/ui-state.json` (default `~/.local/state`), alongside the HUD frame. `clear` and `manual hide` close the viewer without raising `manual-closed`; a failed HUD download raises `manual-error` with the reason in `message`.
 
 ## LEDs, OLED, and touch-strip parameters
 

@@ -230,8 +230,16 @@ struct ScreenMarker: Equatable {
 }
 
 enum ScreenPointerJSON {
-    static func rect(_ r: CGRect) -> [String: Double] {
-        func round(_ v: CGFloat) -> Double { (Double(v) * 10).rounded() / 10 }
+    /// Rect rounded to 0.1 point. Decimal numbers keep JSON output free of binary float noise
+    /// (`90.6`, not `90.599999999999994`).
+    static func rect(_ r: CGRect) -> [String: NSNumber] {
+        func round(_ v: CGFloat) -> NSNumber {
+            let tenths = (Double(v) * 10).rounded()
+            if tenths.truncatingRemainder(dividingBy: 10) == 0 {
+                return NSNumber(value: Int(tenths / 10))
+            }
+            return NSDecimalNumber(mantissa: UInt64(abs(tenths)), exponent: -1, isNegative: tenths < 0)
+        }
         return ["x": round(r.minX), "y": round(r.minY), "width": round(r.width), "height": round(r.height)]
     }
 }
