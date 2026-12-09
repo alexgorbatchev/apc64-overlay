@@ -296,10 +296,13 @@ final class APC64OverlayTests: XCTestCase {
         _ = NSApplication.shared
         let resources = AppResourceMonitor(autoStart: false)
 
-        func render(_ name: String, model: OverlayModel, size: NSSize = NSSize(width: 952, height: 506), alignment: Bool = false) throws {
-            let view = FaceplateView(model: model, resources: resources, showAlignmentOverlay: alignment)
-            let hosting = NSHostingView(rootView: view)
-            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        func render<V: View>(_ name: String, rootView: V, size: NSSize = NSSize(width: 952, height: 506)) throws {
+            let hosting = NSHostingView(rootView: rootView)
+            hosting.wantsLayer = true
+            hosting.layer?.backgroundColor = NSColor.clear.cgColor
+            let window = FloatingOverlayWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isOpaque = false
+            window.backgroundColor = .clear
             window.contentView = hosting
             hosting.frame = NSRect(origin: .zero, size: size)
             hosting.layoutSubtreeIfNeeded()
@@ -326,11 +329,11 @@ final class APC64OverlayTests: XCTestCase {
             try data.write(to: outputURL.appendingPathComponent(name))
         }
 
-        // 1. Offline neutral HUD (headerless, close top-right of sidebar, CPU/RAM footer)
+        // 1. Offline neutral transparent HUD
         let offlineModel = OverlayModel(startServices: false, autoClaimDAW: true)
-        try render("01-idle-no-header.png", model: offlineModel)
+        try render("01-idle-floating.png", rootView: FaceplateView(model: offlineModel, resources: resources))
 
-        // 2. Active sequence on Combo Step 2 (HOLD SHIFT + QUANTIZE + expected OLED)
+        // 2. Active sequence on Combo Step 2 (HOLD SHIFT + QUANTIZE + expected OLED, crisp shadow-free badges)
         let seqModel = OverlayModel(startServices: false, autoClaimDAW: true)
         seqModel.transport = MockAPC64Transport()
         seqModel.updatePorts(
@@ -347,13 +350,29 @@ final class APC64OverlayTests: XCTestCase {
         """
         _ = seqModel.handle("sequence \(seqJSON)")
         _ = seqModel.handle("step 2")
-        try render("02-sequence-combo-oled.png", model: seqModel)
+        try render("02-sequence-combo-floating.png", rootView: FaceplateView(model: seqModel, resources: resources))
 
-        // 3. Sequence Step 3 (Pad expected color red + OLED preview)
+        // 3. Same floating view over a simulated studio backdrop to demonstrate true outer transparency
+        let backdropView = ZStack {
+            LinearGradient(
+                colors: [Color(red: 0.24, green: 0.30, blue: 0.42), Color(red: 0.16, green: 0.22, blue: 0.32)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            FaceplateView(model: seqModel, resources: resources)
+        }
+        try render("03-floating-over-backdrop.png", rootView: backdropView)
+
+        // 4. Sequence Step 3 (Pad expected color red + OLED preview) over backdrop
         _ = seqModel.handle("next")
-        try render("03-sequence-pad-color.png", model: seqModel)
-
-        // 4. Compact resized window (810 x 418)
-        try render("04-compact-sequence.png", model: seqModel, size: NSSize(width: 810, height: 418))
+        let padBackdropView = ZStack {
+            LinearGradient(
+                colors: [Color(red: 0.24, green: 0.30, blue: 0.42), Color(red: 0.16, green: 0.22, blue: 0.32)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            FaceplateView(model: seqModel, resources: resources)
+        }
+        try render("04-pad-color-floating.png", rootView: padBackdropView)
     }
 }

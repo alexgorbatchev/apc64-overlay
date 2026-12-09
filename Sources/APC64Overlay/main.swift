@@ -913,6 +913,11 @@ final class OverlayModel: ObservableObject {
     }
 }
 
+final class FloatingOverlayWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var window: NSWindow!
     var model: OverlayModel!
@@ -929,17 +934,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let resources = AppResourceMonitor()
         let width: CGFloat = 952
         let height: CGFloat = 506
-        window = NSWindow(
+        window = FloatingOverlayWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.borderless, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "APC64 Overlay"
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
         window.level = .floating
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.isMovableByWindowBackground = true
         window.minSize = NSSize(width: 810, height: 418)
-        window.contentView = NSHostingView(rootView: FaceplateView(model: model, resources: resources))
+        let hostingView = NSHostingView(rootView: FaceplateView(model: model, resources: resources))
+        hostingView.wantsLayer = true
+        hostingView.layer?.backgroundColor = NSColor.clear.cgColor
+        window.contentView = hostingView
         if let frame = NSScreen.main?.visibleFrame {
             window.setFrame(NSRect(x: frame.maxX - width - 20, y: frame.maxY - height - 20, width: width, height: height), display: true)
         }

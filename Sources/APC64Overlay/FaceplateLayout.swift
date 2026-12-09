@@ -399,8 +399,8 @@ struct FaceplateView: View {
             hardwareCanvas
             sidebar
         }
-        .padding(12)
-        .background(surfaceBG)
+        .padding(10)
+        .background(Color.clear)
         .foregroundStyle(.white)
     }
 
@@ -577,7 +577,6 @@ struct FaceplateView: View {
                 .frame(width: badgeSize.width, height: badgeSize.height)
                 .background(holdOrange, in: RoundedRectangle(cornerRadius: 3.5))
                 .overlay(RoundedRectangle(cornerRadius: 3.5).stroke(Color.black.opacity(0.65), lineWidth: 1))
-                .shadow(color: .black.opacity(0.65), radius: 3, x: 0, y: 1)
                 .position(badgeCenter)
         }
         .zIndex(19)
@@ -629,7 +628,6 @@ struct FaceplateView: View {
                     .frame(width: badgeSize.width, height: badgeSize.height)
                     .background(accentYellow, in: RoundedRectangle(cornerRadius: isTopRow ? 3 : 4))
                     .overlay(RoundedRectangle(cornerRadius: isTopRow ? 3 : 4).stroke(Color.black.opacity(0.65), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.65), radius: 3, x: 0, y: 1)
                     .position(badgeCenter)
             }
         }
@@ -964,8 +962,8 @@ struct FaceplateView: View {
         }
         .padding(10)
         .frame(width: 256, alignment: .leading)
-        .background(panelBG, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(borderSubtle, lineWidth: 1))
+        .background(panelBG.opacity(0.96), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.16), lineWidth: 1))
     }
 
     private func telemetryCell(label: String, value: String, tint: Color) -> some View {
