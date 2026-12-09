@@ -429,20 +429,21 @@ enum APC64Protocol {
     }
 
     static func controlIDToDAWNote(_ id: String) -> (note: UInt8, isRGB: Bool)? {
-        if id.hasPrefix("pad:") {
-            let parts = id.dropFirst(4).split(separator: ",")
+        let normalizedID = ControlID.normalize(id) ?? id
+        if normalizedID.hasPrefix("pad:") {
+            let parts = normalizedID.dropFirst(4).split(separator: ",")
             if parts.count == 2, let r = Int(parts[0]), let c = Int(parts[1]), let idx = hardwarePadIndex(row: r, column: c) {
                 return (idx, true)
             }
             return nil
         }
-        if id.hasPrefix("track-control:"), let n = Int(id.dropFirst(14)), (1...8).contains(n) {
+        if normalizedID.hasPrefix("track-control:"), let n = Int(normalizedID.dropFirst(14)), (1...8).contains(n) {
             return (UInt8(63 + n), true)
         }
-        if id.hasPrefix("track:"), let n = Int(id.dropFirst(6)), (1...8).contains(n) {
+        if normalizedID.hasPrefix("track:"), let n = Int(normalizedID.dropFirst(6)), (1...8).contains(n) {
             return (UInt8(99 + n), true)
         }
-        if id.hasPrefix("scene:"), let n = Int(id.dropFirst(6)), (1...8).contains(n) {
+        if normalizedID.hasPrefix("scene:"), let n = Int(normalizedID.dropFirst(6)), (1...8).contains(n) {
             return (UInt8(111 + n), false)
         }
         let table: [String: UInt8] = [
@@ -452,7 +453,7 @@ enum APC64Protocol {
             "track-record": 108, "track-mute": 109, "track-solo": 110, "track-stop": 111,
             "shift": 120, "device": 121, "volume": 122, "pan": 123, "send": 124, "channel-strip": 125, "off": 126,
         ]
-        if let note = table[id] {
+        if let note = table[normalizedID] {
             return (note, false)
         }
         return nil

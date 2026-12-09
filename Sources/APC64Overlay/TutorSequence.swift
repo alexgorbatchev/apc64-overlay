@@ -77,16 +77,26 @@ struct TutorSequence: Equatable {
 
         var parsedSteps: [SequenceStep] = []
         for (idx, item) in rawSteps.enumerated() {
-            let hold = (item["hold"] as? [String]) ?? []
-            var controls = (item["controls"] as? [String]) ?? []
-            if controls.isEmpty, let single = item["control"] as? String, !single.isEmpty {
-                controls = [single]
+            let rawHold = (item["hold"] as? [String]) ?? []
+            var rawControls = (item["controls"] as? [String]) ?? []
+            if rawControls.isEmpty, let single = item["control"] as? String, !single.isEmpty {
+                rawControls = [single]
             }
 
-            for id in hold + controls {
-                guard ControlID.valid(id), id != "none" else {
+            var hold: [String] = []
+            for id in rawHold {
+                guard let normalized = ControlID.normalize(id), normalized != "none" else {
                     return .failure(CmdError("step \(idx + 1): unknown control ID: \(id)"))
                 }
+                hold.append(normalized)
+            }
+
+            var controls: [String] = []
+            for id in rawControls {
+                guard let normalized = ControlID.normalize(id), normalized != "none" else {
+                    return .failure(CmdError("step \(idx + 1): unknown control ID: \(id)"))
+                }
+                controls.append(normalized)
             }
 
             let rawAction = (item["action"] as? String)?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)

@@ -65,9 +65,27 @@ enum ControlID {
         "left", "right", "up", "down", "encoder", "oled",
     ]
 
+    static func normalizePadAxis(_ value: Int) -> Int? {
+        if (1...8).contains(value) { return value }
+        if (-8 ... -1).contains(value) { return 9 + value }
+        return nil
+    }
+
+    static func normalizePad(_ id: String) -> String? {
+        guard id.hasPrefix("pad:") else { return nil }
+        let parts = id.dropFirst(4).split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              let rawRow = Int(parts[0]),
+              let rawCol = Int(parts[1]),
+              let row = normalizePadAxis(rawRow),
+              let col = normalizePadAxis(rawCol) else {
+            return nil
+        }
+        return "pad:\(row),\(col)"
+    }
+
     static func pad(_ id: String) -> Bool {
-        let p = id.dropFirst(4).split(separator: ",")
-        return id.hasPrefix("pad:") && p.count == 2 && p.allSatisfy { (1...8).contains(Int($0) ?? 0) }
+        normalizePad(id) != nil
     }
 
     static func numbered(_ id: String, prefix: String, range: ClosedRange<Int>) -> Bool {
@@ -75,8 +93,11 @@ enum ControlID {
         return range.contains(value)
     }
 
-    static func valid(_ id: String) -> Bool {
-        id == "none"
+    static func normalize(_ id: String) -> String? {
+        if let normalizedPad = normalizePad(id) {
+            return normalizedPad
+        }
+        let isValid = id == "none"
             || modes.contains(id)
             || transports.contains(id)
             || tracks.contains(id)
@@ -85,7 +106,11 @@ enum ControlID {
             || numbered(id, prefix: "strip:left:", range: 1...4)
             || numbered(id, prefix: "strip:right:", range: 1...4)
             || numbered(id, prefix: "scene:", range: 1...8)
-            || pad(id)
+        return isValid ? id : nil
+    }
+
+    static func valid(_ id: String) -> Bool {
+        normalize(id) != nil
     }
 
     static func instruction(_ id: String) -> String {
@@ -586,9 +611,9 @@ final class OverlayModel: ObservableObject {
     private func handleSync(_ command: Command) -> Response {
         switch command {
         case .highlight(let id, let instruction):
-            guard ControlID.valid(id) else { return .error("unknown control ID: \(id)") }
+            guard let normalized = ControlID.normalize(id) else { return .error("unknown control ID: \(id)") }
             sequence = nil
-            target = Target(id: id, instruction: instruction ?? ControlID.instruction(id))
+            target = Target(id: normalized, instruction: instruction ?? ControlID.instruction(normalized))
             return .ok
 
         case .sequence(let newSeq):
@@ -689,7 +714,8 @@ final class OverlayModel: ObservableObject {
             return .ok
 
         case .led(let controlID, let color, let behavior):
-            guard let msg = APC64Protocol.controlLEDMessage(id: controlID, color: color, behavior: behavior) else {
+            let resolvedID = ControlID.normalize(controlID) ?? controlID
+            guard let msg = APC64Protocol.controlLEDMessage(id: resolvedID, color: color, behavior: behavior) else {
                 return .error("control has no addressable DAW LED: \(controlID)")
             }
             guard let transport, transport.sendChannelMIDI(msg, portHint: "DAW") else {

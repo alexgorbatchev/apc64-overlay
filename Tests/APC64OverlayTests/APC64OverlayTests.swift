@@ -29,6 +29,16 @@ final class APC64OverlayTests: XCTestCase {
         XCTAssertTrue(ControlID.valid("play"))
         XCTAssertTrue(ControlID.valid("track:8"))
         XCTAssertTrue(ControlID.valid("pad:8,8"))
+        XCTAssertTrue(ControlID.valid("pad:-3,4"))
+        XCTAssertTrue(ControlID.valid("pad:-1,-1"))
+        XCTAssertTrue(ControlID.valid("pad:1,-2"))
+        XCTAssertEqual(ControlID.normalize("pad:-3,4"), "pad:6,4")
+        XCTAssertEqual(ControlID.normalize("pad:-1,-1"), "pad:8,8")
+        XCTAssertEqual(ControlID.normalize("pad:-8,-8"), "pad:1,1")
+        XCTAssertEqual(ControlID.normalize("pad:1,-2"), "pad:1,7")
+        XCTAssertFalse(ControlID.valid("pad:0,1"))
+        XCTAssertFalse(ControlID.valid("pad:1,0"))
+        XCTAssertFalse(ControlID.valid("pad:-9,1"))
         XCTAssertFalse(ControlID.valid("pad:9,1"))
         XCTAssertTrue(ControlID.valid("scene:8"))
         XCTAssertFalse(ControlID.valid("scene:9"))
@@ -187,17 +197,21 @@ final class APC64OverlayTests: XCTestCase {
         XCTAssertEqual(model.ownership, .activeDAW)
         XCTAssertTrue(mock.sentSysEx.contains(where: { $0.0 == APC64Protocol.dawModeEnable }))
 
-        // Highlight & clear
+        // Highlight & clear (including negative pad coordinates)
+        XCTAssertEqual(model.handle("highlight pad:-3,4 3rd from bottom").text(), "ok")
+        XCTAssertTrue(model.handle("target").text().contains("pad:6,4"))
         XCTAssertEqual(model.handle("highlight pad:3,6 Add snare").text(), "ok")
         XCTAssertTrue(model.handle("target").text().contains("pad:3,6"))
         XCTAssertTrue(model.handle("highlight invalid-id").text().hasPrefix("error:"))
 
-        // Mode switch, OLED, LED, Strip LED
+        // Mode switch, OLED, LED (including negative pad coordinates), Strip LED
         XCTAssertEqual(model.handle("mode step-seq").text(), "ok")
         XCTAssertEqual(model.deviceMode, .stepSeq)
         XCTAssertEqual(model.handle("oled 0 ADD SNARE").text(), "ok")
         XCTAssertEqual(model.oledLines[0], "ADD SNARE")
         XCTAssertEqual(model.handle("oled-color 13").text(), "ok")
+        XCTAssertEqual(model.handle("led pad:-3,4 21 6").text(), "ok")
+        XCTAssertEqual(mock.sentChannel.last?.0, [0x96, 19, 21])
         XCTAssertEqual(model.handle("led pad:3,6 13 6").text(), "ok")
         XCTAssertEqual(model.handle("strip-led 1 1 21 8192").text(), "ok")
 
