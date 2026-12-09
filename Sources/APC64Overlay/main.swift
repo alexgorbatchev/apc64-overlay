@@ -122,7 +122,11 @@ enum ControlID {
 
 enum Command: Equatable {
     case highlight(String, String?)
-    case sequence(TutorSequence)
+    case show(SequenceStep)
+    case seqStart(title: String, autoAdvance: Bool)
+    case seqAdd(SequenceStep)
+    case seqReplace(Int, SequenceStep)
+    case seqRemove(Int)
     case step(Int)
     case nextStep
     case prevStep
@@ -152,24 +156,41 @@ enum Command: Equatable {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .failure(CmdError("empty command")) }
 
-        let parts = trimmed.split(separator: " ", maxSplits: 1).map(String.init)
-        let name = parts[0]
-        let rest = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
+        // Lossless argv wire framing sent by CLI.run
+        if trimmed.hasPrefix("["),
+           let data = trimmed.data(using: .utf8),
+           let argv = try? JSONSerialization.jsonObject(with: data) as? [String] {
+            return parse(arguments: argv)
+        }
+        return parse(arguments: tokenize(trimmed))
+    }
+
+    static func parse(arguments: [String]) -> Result<Command, Error> {
+        guard let name = arguments.first, !name.isEmpty else {
+            return .failure(CmdError("empty command"))
+        }
+        let args = Array(arguments.dropFirst())
+        let rest = args.joined(separator: " ").trimmingCharacters(in: .whitespaces)
 
         switch name {
         case "highlight":
-            let args = rest.split(separator: " ", maxSplits: 1).map(String.init)
             guard let id = args.first, !id.isEmpty else {
                 return .failure(CmdError("usage: highlight <control-id> [instruction]"))
             }
-            return .success(.highlight(id, args.count > 1 ? args[1] : nil))
-        case "sequence":
-            switch TutorSequence.parse(jsonString: rest) {
-            case .success(let seq): return .success(.sequence(seq))
+            let instruction = args.count > 1 ? args.dropFirst().joined(separator: " ") : nil
+            return .success(.highlight(id, instruction))
+        case "show":
+            guard !args.isEmpty else {
+                return .failure(CmdError("usage: show <control...> [--hold <ctrl>] [--color <c>] [--oled <txt>] [--text <txt>] [--expect <txt>]"))
+            }
+            switch SequenceStep.parseFlags(args, stepIndex: 1) {
+            case .success(let step): return .success(.show(step))
             case .failure(let err): return .failure(err)
             }
+        case "seq":
+            return parseSeq(args)
         case "step":
-            guard let idx = Int(rest), idx >= 1 else {
+            guard args.count == 1, let idx = Int(args[0]), idx >= 1 else {
                 return .failure(CmdError("usage: step <1-based-index>"))
             }
             return .success(.step(idx))
@@ -186,8 +207,8 @@ enum Command: Equatable {
         case "status":
             return .success(.status)
         case "events":
-            if rest.isEmpty { return .success(.events(sinceSeq: nil)) }
-            guard let seq = Int(rest), seq >= 0 else {
+            if args.isEmpty { return .success(.events(sinceSeq: nil)) }
+            guard args.count == 1, let seq = Int(args[0]), seq >= 0 else {
                 return .failure(CmdError("usage: events [since-seq]"))
             }
             return .success(.events(sinceSeq: seq))
@@ -203,19 +224,17 @@ enum Command: Equatable {
             }
             return .success(.mode(parsed))
         case "oled":
-            let args = rest.split(separator: " ", maxSplits: 1).map(String.init)
             guard let rowStr = args.first, let row = UInt8(rowStr), row <= 1 else {
                 return .failure(CmdError("usage: oled <0|1> <text>"))
             }
-            let text = args.count > 1 ? args[1] : ""
+            let text = args.count > 1 ? args.dropFirst().joined(separator: " ") : ""
             return .success(.oled(row: row, text: text))
         case "oled-color":
-            guard let color = UInt8(rest), color <= 127 else {
+            guard args.count == 1, let color = UInt8(args[0]), color <= 127 else {
                 return .failure(CmdError("usage: oled-color <0..127>"))
             }
             return .success(.oledColor(color))
         case "led":
-            let args = rest.split(separator: " ").map(String.init)
             guard args.count >= 2, args.count <= 3, let color = UInt8(args[1]), color <= 127 else {
                 return .failure(CmdError("usage: led <control-id> <color 0..127> [behavior 0..15]"))
             }
@@ -232,7 +251,6 @@ enum Command: Equatable {
         case "led-clear":
             return .success(.ledClear)
         case "strip-led":
-            let args = rest.split(separator: " ").map(String.init)
             guard args.count >= 2, args.count <= 4,
                   let strip = Int(args[0]), (1...8).contains(strip),
                   let mode = UInt8(args[1]), mode <= 4 else {
@@ -254,7 +272,7 @@ enum Command: Equatable {
         case "global":
             return .success(.globalSettings)
         case "project":
-            guard let slot = UInt8(rest), slot <= 24 else {
+            guard args.count == 1, let slot = UInt8(args[0]), slot <= 24 else {
                 return .failure(CmdError("usage: project <0..24>"))
             }
             return .success(.project(slot: slot))
@@ -264,10 +282,9 @@ enum Command: Equatable {
             }
             return .success(.writeGlobalHex(bytes))
         case "write-project":
-            let args = rest.split(separator: " ", maxSplits: 1).map(String.init)
-            guard args.count == 2,
+            guard args.count >= 2,
                   let slot = UInt8(args[0]), slot <= 24,
-                  let bytes = APC64Protocol.parseHex(args[1]), bytes.count == 880 else {
+                  let bytes = APC64Protocol.parseHex(args.dropFirst().joined(separator: " ")), bytes.count == 880 else {
                 return .failure(CmdError("usage: write-project <0..24> <880 raw hex bytes>"))
             }
             return .success(.writeProjectHex(slot: slot, rawBytes: bytes))
@@ -284,6 +301,95 @@ enum Command: Equatable {
         default:
             return .failure(CmdError("unknown command: \(name)"))
         }
+    }
+
+    private static func parseSeq(_ args: [String]) -> Result<Command, Error> {
+        guard let sub = args.first else {
+            return .failure(CmdError("usage: seq <start|add|replace|remove> ..."))
+        }
+        let subArgs = Array(args.dropFirst())
+        switch sub {
+        case "start":
+            var titleParts: [String] = []
+            var autoAdvance = false
+            for arg in subArgs {
+                if arg == "--auto-advance" {
+                    autoAdvance = true
+                } else if arg.hasPrefix("--") {
+                    return .failure(CmdError("unknown option: \(arg)"))
+                } else {
+                    titleParts.append(arg)
+                }
+            }
+            let title = titleParts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            return .success(.seqStart(title: title.isEmpty ? "GUIDED SEQUENCE" : title, autoAdvance: autoAdvance))
+        case "add":
+            guard !subArgs.isEmpty else {
+                return .failure(CmdError("usage: seq add <control...> [--hold <ctrl>] [--color <c>] [--oled <txt>] [--text <txt>] [--expect <txt>]"))
+            }
+            switch SequenceStep.parseFlags(subArgs) {
+            case .success(let step): return .success(.seqAdd(step))
+            case .failure(let err): return .failure(err)
+            }
+        case "replace":
+            guard let idxStr = subArgs.first, let idx = Int(idxStr), idx >= 1, subArgs.count > 1 else {
+                return .failure(CmdError("usage: seq replace <1..N> <control...> [--hold ...] [--color ...] [--oled ...] [--text ...] [--expect ...]"))
+            }
+            switch SequenceStep.parseFlags(Array(subArgs.dropFirst()), stepIndex: idx) {
+            case .success(let step): return .success(.seqReplace(idx, step))
+            case .failure(let err): return .failure(err)
+            }
+        case "remove":
+            guard subArgs.count == 1, let idx = Int(subArgs[0]), idx >= 1 else {
+                return .failure(CmdError("usage: seq remove <1..N>"))
+            }
+            return .success(.seqRemove(idx))
+        default:
+            return .failure(CmdError("unknown seq subcommand: \(sub) (expected start, add, replace, or remove)"))
+        }
+    }
+
+    private static func tokenize(_ line: String) -> [String] {
+        var tokens: [String] = []
+        var current = ""
+        var quote: Character?
+        var escaping = false
+
+        for ch in line {
+            if escaping {
+                current.append(ch)
+                escaping = false
+                continue
+            }
+            if ch == "\\" && quote != "'" {
+                escaping = true
+                continue
+            }
+            if let q = quote {
+                if ch == q {
+                    quote = nil
+                } else {
+                    current.append(ch)
+                }
+                continue
+            }
+            if ch == "\"" || ch == "'" {
+                quote = ch
+                continue
+            }
+            if ch.isWhitespace {
+                if !current.isEmpty {
+                    tokens.append(current)
+                    current.removeAll(keepingCapacity: true)
+                }
+            } else {
+                current.append(ch)
+            }
+        }
+        if !current.isEmpty {
+            tokens.append(current)
+        }
+        return tokens
     }
 }
 
@@ -618,10 +724,55 @@ final class OverlayModel: ObservableObject {
             target = Target(id: normalized, instruction: instruction ?? ControlID.instruction(normalized))
             return .ok
 
-        case .sequence(let newSeq):
-            sequence = newSeq
+        case .show(let step):
+            let seq = TutorSequence(title: step.instruction, autoAdvance: false, currentIndex: 0, steps: [step])
+            sequence = seq
             syncTargetFromSequence()
-            return .json(newSeq.jsonObject())
+            return .json(seq.jsonObject())
+
+        case .seqStart(let title, let autoAdvance):
+            let seq = TutorSequence(title: title, autoAdvance: autoAdvance, currentIndex: 0, steps: [])
+            sequence = seq
+            syncTargetFromSequence()
+            return .json(seq.jsonObject())
+
+        case .seqAdd(var step):
+            var seq = sequence ?? TutorSequence(title: "GUIDED SEQUENCE", autoAdvance: false, currentIndex: 0, steps: [])
+            step.index = seq.steps.count + 1
+            seq.steps.append(step)
+            sequence = seq
+            syncTargetFromSequence()
+            return .json(seq.jsonObject())
+
+        case .seqReplace(let oneBasedIndex, var step):
+            guard var seq = sequence else { return .error("no active sequence") }
+            let idx = oneBasedIndex - 1
+            guard seq.steps.indices.contains(idx) else {
+                return .error("step out of range (1..\(seq.steps.count))")
+            }
+            step.index = oneBasedIndex
+            step.completed = seq.steps[idx].completed
+            seq.steps[idx] = step
+            sequence = seq
+            syncTargetFromSequence()
+            return .json(seq.jsonObject())
+
+        case .seqRemove(let oneBasedIndex):
+            guard var seq = sequence else { return .error("no active sequence") }
+            let idx = oneBasedIndex - 1
+            guard seq.steps.indices.contains(idx) else {
+                return .error("step out of range (1..\(seq.steps.count))")
+            }
+            seq.steps.remove(at: idx)
+            if seq.steps.isEmpty {
+                sequence = nil
+                syncTargetFromSequence()
+                return .ok
+            }
+            seq.renumber()
+            sequence = seq
+            syncTargetFromSequence()
+            return .json(seq.jsonObject())
 
         case .step(let oneBasedIndex):
             guard var seq = sequence else { return .error("no active sequence") }
@@ -1062,7 +1213,10 @@ struct CLI {
             exit(2)
         }
 
-        let payload = Array((arguments.joined(separator: " ") + "\n").utf8)
+        let encodedArgs = (try? JSONSerialization.data(withJSONObject: arguments))
+            .flatMap { String(data: $0, encoding: .utf8) }
+            ?? arguments.joined(separator: " ")
+        let payload = Array((encodedArgs + "\n").utf8)
         var sent = 0
         while sent < payload.count {
             let written = payload.withUnsafeBytes { raw -> Int in
@@ -1094,10 +1248,14 @@ struct CLI {
                apc64-overlay <command> [args...]
 
         HUD, Sequences & State:
-          highlight <control-id> [instruction]   Highlight a single control on the HUD
-          sequence <json>                        Load a multi-step sequence (combos, expected color/OLED)
+          show <ctrl...> [--hold <c>] [--color <c>] [--oled <t>] [--text <t>] [--expect <t>]
+          seq start [title] [--auto-advance]     Start a new incremental sequence
+          seq add <ctrl...> [step flags...]      Append a step (existing steps stay intact on error)
+          seq replace <1..N> <ctrl...> [flags]   Replace step N in place
+          seq remove <1..N>                      Remove step N
           step <1..N>                            Jump to step N of active sequence
           next | prev                            Advance or rewind active sequence
+          highlight <control-id> [instruction]   Quick single-control highlight
           clear                                  Clear active highlight or sequence
           target                                 Read active HUD target JSON
           state | status                         Read full proxy, sequence & device state JSON

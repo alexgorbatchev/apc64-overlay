@@ -259,15 +259,34 @@ final class APC64OverlayTests: XCTestCase {
     }
 
     @MainActor
-    func testTutorSequenceParsingCombosExpectationsAndAutoAdvance() {
+    func testIncrementalSequenceFlagsShowReplaceRemoveAndAutoAdvance() {
         let model = OverlayModel(startServices: false, autoClaimDAW: true)
-        let json = """
-        {"title":"Step Seq Kick","autoAdvance":true,"steps":[{"instruction":"Press Step Seq","controls":["step-seq"],"expectedOled":"STEP SEQ"},{"instruction":"Hold Shift and press Quantize","hold":["shift"],"controls":["quantize"],"expectedOled":"RECORD QUANT"},{"instruction":"Tap Pad 1,1 for kick","controls":["pad:1,1"],"expectedColor":"red","expectedOled":"STEP 1 KICK","expectedText":"Pad turns red and triggers kick"}]}
-        """
-        let loadRes = model.handle("sequence \(json)")
-        XCTAssertTrue(loadRes.text().contains("\"totalSteps\":3"))
+
+        // One-shot show with negative pad coordinates and spaces in text/expect
+        let showRes = model.handle(#"show pad:-3,4 --color green --text "Check pad (3rd from bottom)" --expect "Pad should be lit green""#)
+        XCTAssertTrue(showRes.text().contains("\"pad:6,4\""))
+        XCTAssertEqual(model.activePrimaryControls, ["pad:6,4"])
+        XCTAssertEqual(model.activeExpectedColor, "green")
+        XCTAssertEqual(model.activeExpectedText, "Pad should be lit green")
+
+        // Incremental sequence build
+        XCTAssertTrue(model.handle(#"seq start "Step Seq Kick" --auto-advance"#).text().contains("\"totalSteps\":0"))
+        XCTAssertTrue(model.handle(#"seq add step-seq --text "Press Step Seq" --oled "STEP SEQ""#).text().contains("\"totalSteps\":1"))
+        XCTAssertTrue(model.handle(#"seq add quantize --hold shift --text "Hold Shift and press Quantize" --oled "RECORD QUANT""#).text().contains("\"totalSteps\":2"))
+
+        // Bad step 3 errors cleanly without losing steps 1 and 2
+        XCTAssertTrue(model.handle(#"seq add bad-ctrl --color red"#).text().hasPrefix("error:"))
+        XCTAssertEqual(model.sequence?.steps.count, 2)
+
+        // Retry step 3 succeeds
+        XCTAssertTrue(model.handle(#"seq add pad:1,1 --color red --oled "STEP 1 KICK" --text "Tap Pad 1,1 for kick" --expect "Pad turns red and triggers kick""#).text().contains("\"totalSteps\":3"))
         XCTAssertEqual(model.sequence?.currentIndex, 0)
         XCTAssertEqual(model.activeExpectedOled, "STEP SEQ")
+
+        // Replace step 3 in place, then restore
+        XCTAssertTrue(model.handle(#"seq replace 3 pad:-1,1 --color blue --text "Bottom left blue""#).text().contains("\"pad:8,1\""))
+        XCTAssertEqual(model.sequence?.steps[2].controls, ["pad:8,1"])
+        XCTAssertTrue(model.handle(#"seq replace 3 pad:1,1 --color red --oled "STEP 1 KICK" --text "Tap Pad 1,1 for kick" --expect "Pad turns red and triggers kick""#).text().contains("\"pad:1,1\""))
 
         // Step 1 auto-advances when hardware reports Step Seq mode
         model.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .padModeReport(.stepSeq)))
@@ -288,16 +307,17 @@ final class APC64OverlayTests: XCTestCase {
         XCTAssertEqual(model.activeExpectedColor, "red")
         XCTAssertEqual(model.activeExpectedText, "Pad turns red and triggers kick")
 
-        // Manual navigation: prev, step, next, clear
+        // Manual navigation, remove, and clear
         XCTAssertTrue(model.handle("prev").text().contains("\"currentStep\":2"))
         XCTAssertTrue(model.handle("step 3").text().contains("\"currentStep\":3"))
         XCTAssertTrue(model.handle("next").text().contains("\"finished\":true"))
-        XCTAssertTrue(model.handle("state").text().contains("\"sequence\""))
+        XCTAssertTrue(model.handle("seq remove 2").text().contains("\"totalSteps\":2"))
+        XCTAssertEqual(model.sequence?.steps.map(\.index), [1, 2])
         XCTAssertEqual(model.handle("clear").text(), "ok")
         XCTAssertNil(model.sequence)
 
-        // Validation rejects unknown controls
-        XCTAssertTrue(model.handle("sequence {\"steps\":[{\"controls\":[\"bad-ctrl\"]}]}").text().hasPrefix("error:"))
+        // Unknown flags are rejected explicitly
+        XCTAssertTrue(model.handle("seq add pad:1,1 --bogus foo").text().hasPrefix("error:"))
     }
 
     @MainActor
@@ -371,10 +391,11 @@ final class APC64OverlayTests: XCTestCase {
         _ = seqModel.handle("strip-led 5 3 5 13500")
         seqModel.ingest(MIDIIncoming(source: "APC64 Notes", isDAWPort: false, message: .noteOn(channel: 1, note: 60, velocity: 112)))
 
-        let seqJSON = """
-        {"title":"Step Seq Beat","steps":[{"instruction":"Press Step Seq","controls":["step-seq"],"expectedOled":"STEP SEQ"},{"instruction":"Hold Shift and press Quantize","hold":["shift"],"controls":["quantize"],"expectedOled":"RECORD QUANT","expectedText":"Quantize menu opens on display"},{"instruction":"Tap Pad 1,1 to add kick","controls":["pad:1,1"],"expectedColor":"red","expectedOled":"STEP 1 KICK","expectedText":"Pad turns red and plays kick"},{"instruction":"Press Play to audition loop","controls":["play"],"expectedColor":"green","expectedOled":"PLAYING 120"}]}
-        """
-        _ = seqModel.handle("sequence \(seqJSON)")
+        _ = seqModel.handle(#"seq start "Step Seq Beat""#)
+        _ = seqModel.handle(#"seq add step-seq --text "Press Step Seq" --oled "STEP SEQ""#)
+        _ = seqModel.handle(#"seq add quantize --hold shift --text "Hold Shift and press Quantize" --oled "RECORD QUANT" --expect "Quantize menu opens on display""#)
+        _ = seqModel.handle(#"seq add pad:1,1 --color red --oled "STEP 1 KICK" --text "Tap Pad 1,1 to add kick" --expect "Pad turns red and plays kick""#)
+        _ = seqModel.handle(#"seq add play --color green --oled "PLAYING 120" --text "Press Play to audition loop""#)
         _ = seqModel.handle("step 2")
         try render("02-sequence-combo-floating.png", rootView: FaceplateView(model: seqModel, resources: resources))
 

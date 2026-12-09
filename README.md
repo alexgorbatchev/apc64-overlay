@@ -31,9 +31,14 @@ The required independent recipes are `just setup` and `just run`; `just test` an
 While running, the app listens on a user-private Unix socket at `~/Library/Application Support/APC64Overlay/runtime/control.sock`. The executable is also the CLI client:
 
 ```sh
-# HUD guidance, multi-step sequences & state inspection
-apc64-overlay highlight pad:3,6 "Add the snare on beat 2"
-apc64-overlay sequence '{"title":"Step Seq Beat","steps":[{"instruction":"Press Step Seq","controls":["step-seq"],"expectedOled":"STEP SEQ"},{"instruction":"Hold Shift and press Quantize","hold":["shift"],"controls":["quantize"],"expectedOled":"RECORD QUANT"},{"instruction":"Tap Pad 1,1 for kick","controls":["pad:1,1"],"expectedColor":"red","expectedOled":"STEP 1 KICK","expectedText":"Pad turns red and plays kick"}]}'
+# Single-step HUD cues & incremental multi-step sequences (no JSON input)
+apc64-overlay show pad:-3,4 --color green --text "Check pad (3rd from bottom, 4th from left)" --expect "Pad should be lit green"
+apc64-overlay seq start "Step Seq Beat" --auto-advance
+apc64-overlay seq add step-seq --text "Press Step Seq" --oled "STEP SEQ"
+apc64-overlay seq add quantize --hold shift --text "Hold Shift + Quantize" --oled "RECORD QUANT"
+apc64-overlay seq add pad:-3,4 --color green --expect "Pad should be lit green"
+apc64-overlay seq replace 3 pad:-3,5 --color red --expect "Pad turns red"
+apc64-overlay seq remove 3
 apc64-overlay next
 apc64-overlay prev
 apc64-overlay step 2

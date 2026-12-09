@@ -34,6 +34,119 @@ struct SequenceStep: Codable, Identifiable, Equatable {
         if let expectedText { obj["expectedText"] = expectedText }
         return obj
     }
+
+    static func parseFlags(_ args: [String], stepIndex: Int = 1) -> Result<SequenceStep, Error> {
+        var rawHold: [String] = []
+        var rawControls: [String] = []
+        var text: String?
+        var color: String?
+        var oled: String?
+        var expect: String?
+        var explicitAction: String?
+
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            switch arg {
+            case "--hold":
+                guard i + 1 < args.count else { return .failure(CmdError("missing value for --hold")) }
+                rawHold.append(args[i + 1])
+                i += 2
+            case "--control":
+                guard i + 1 < args.count else { return .failure(CmdError("missing value for --control")) }
+                rawControls.append(args[i + 1])
+                i += 2
+            case "--text", "--instruction":
+                guard i + 1 < args.count else { return .failure(CmdError("missing value for \(arg)")) }
+                text = args[i + 1]
+                i += 2
+            case "--color":
+                guard i + 1 < args.count else { return .failure(CmdError("missing value for --color")) }
+                color = args[i + 1]
+                i += 2
+            case "--oled":
+                guard i + 1 < args.count else { return .failure(CmdError("missing value for --oled")) }
+                oled = args[i + 1]
+                i += 2
+            case "--expect":
+                guard i + 1 < args.count else { return .failure(CmdError("missing value for --expect")) }
+                expect = args[i + 1]
+                i += 2
+            case "--action":
+                guard i + 1 < args.count else { return .failure(CmdError("missing value for --action")) }
+                explicitAction = args[i + 1].lowercased()
+                i += 2
+            default:
+                if arg.hasPrefix("--") {
+                    return .failure(CmdError("unknown option: \(arg)"))
+                }
+                rawControls.append(arg)
+                i += 1
+            }
+        }
+
+        var hold: [String] = []
+        for id in rawHold {
+            guard let normalized = ControlID.normalize(id), normalized != "none" else {
+                return .failure(CmdError("unknown control ID: \(id)"))
+            }
+            hold.append(normalized)
+        }
+
+        var controls: [String] = []
+        for id in rawControls {
+            guard let normalized = ControlID.normalize(id), normalized != "none" else {
+                return .failure(CmdError("unknown control ID: \(id)"))
+            }
+            controls.append(normalized)
+        }
+
+        let trimmedText = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedColor = color?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedOled = oled?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedExpect = expect?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let action: String
+        if let explicitAction, !explicitAction.isEmpty {
+            action = explicitAction
+        } else if !hold.isEmpty && !controls.isEmpty {
+            action = "combo"
+        } else if !hold.isEmpty {
+            action = "hold"
+        } else if controls.isEmpty {
+            action = "observe"
+        } else {
+            action = "press"
+        }
+
+        let instruction: String
+        if let trimmedText, !trimmedText.isEmpty {
+            instruction = trimmedText
+        } else if !hold.isEmpty, let first = controls.first {
+            let holdNames = hold.map { FaceplateLayout.control(for: $0)?.displayName ?? $0.uppercased() }.joined(separator: " + ")
+            let pressName = FaceplateLayout.control(for: first)?.displayName ?? first.uppercased()
+            instruction = "Hold \(holdNames) and press \(pressName)"
+        } else if let first = controls.first {
+            instruction = ControlID.instruction(first)
+        } else if let trimmedExpect, !trimmedExpect.isEmpty {
+            instruction = trimmedExpect
+        } else {
+            return .failure(CmdError("step requires at least one control or --text"))
+        }
+
+        return .success(SequenceStep(
+            index: stepIndex,
+            instruction: instruction,
+            action: action,
+            hold: hold,
+            controls: controls,
+            expectedColor: trimmedColor?.isEmpty == false ? trimmedColor : nil,
+            expectedOled: trimmedOled?.isEmpty == false ? trimmedOled : nil,
+            expectedText: trimmedExpect?.isEmpty == false ? trimmedExpect : nil,
+            completed: false,
+            observed: false
+        ))
+    }
 }
 
 struct TutorSequence: Equatable {
@@ -51,105 +164,26 @@ struct TutorSequence: Equatable {
         !steps.isEmpty && steps.allSatisfy(\.completed)
     }
 
+    mutating func renumber() {
+        for i in steps.indices {
+            steps[i].index = i + 1
+        }
+        if steps.isEmpty {
+            currentIndex = 0
+        } else {
+            currentIndex = min(max(0, currentIndex), steps.count - 1)
+        }
+    }
+
     func jsonObject() -> [String: Any] {
         [
             "title": title,
             "autoAdvance": autoAdvance,
-            "currentStep": currentIndex + 1,
+            "currentStep": steps.isEmpty ? 0 : currentIndex + 1,
             "totalSteps": steps.count,
             "finished": isFinished,
             "steps": steps.map { $0.jsonObject() },
         ]
-    }
-
-    static func parse(jsonString: String) -> Result<TutorSequence, Error> {
-        guard let data = jsonString.data(using: .utf8),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return .failure(CmdError("usage: sequence <json with steps array>"))
-        }
-        guard let rawSteps = root["steps"] as? [[String: Any]], !rawSteps.isEmpty else {
-            return .failure(CmdError("sequence requires a non-empty 'steps' array"))
-        }
-
-        let title = (root["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedTitle = (title?.isEmpty == false) ? title! : "GUIDED SEQUENCE"
-        let autoAdvance = (root["autoAdvance"] as? Bool) ?? false
-
-        var parsedSteps: [SequenceStep] = []
-        for (idx, item) in rawSteps.enumerated() {
-            let rawHold = (item["hold"] as? [String]) ?? []
-            var rawControls = (item["controls"] as? [String]) ?? []
-            if rawControls.isEmpty, let single = item["control"] as? String, !single.isEmpty {
-                rawControls = [single]
-            }
-
-            var hold: [String] = []
-            for id in rawHold {
-                guard let normalized = ControlID.normalize(id), normalized != "none" else {
-                    return .failure(CmdError("step \(idx + 1): unknown control ID: \(id)"))
-                }
-                hold.append(normalized)
-            }
-
-            var controls: [String] = []
-            for id in rawControls {
-                guard let normalized = ControlID.normalize(id), normalized != "none" else {
-                    return .failure(CmdError("step \(idx + 1): unknown control ID: \(id)"))
-                }
-                controls.append(normalized)
-            }
-
-            let rawAction = (item["action"] as? String)?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-            let action: String
-            if let rawAction, !rawAction.isEmpty {
-                action = rawAction
-            } else if !hold.isEmpty && !controls.isEmpty {
-                action = "combo"
-            } else if !hold.isEmpty {
-                action = "hold"
-            } else if controls.isEmpty {
-                action = "observe"
-            } else {
-                action = "press"
-            }
-
-            let instruction: String
-            if let text = (item["instruction"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-                instruction = text
-            } else if !hold.isEmpty, let first = controls.first {
-                let holdNames = hold.map { FaceplateLayout.control(for: $0)?.displayName ?? $0.uppercased() }.joined(separator: " + ")
-                let pressName = FaceplateLayout.control(for: first)?.displayName ?? first.uppercased()
-                instruction = "Hold \(holdNames) and press \(pressName)"
-            } else if let first = controls.first {
-                instruction = ControlID.instruction(first)
-            } else {
-                return .failure(CmdError("step \(idx + 1): requires instruction or controls"))
-            }
-
-            let expectedColor = (item["expectedColor"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let expectedOled = (item["expectedOled"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let expectedText = (item["expectedText"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-
-            parsedSteps.append(SequenceStep(
-                index: idx + 1,
-                instruction: instruction,
-                action: action,
-                hold: hold,
-                controls: controls,
-                expectedColor: expectedColor?.isEmpty == false ? expectedColor : nil,
-                expectedOled: expectedOled?.isEmpty == false ? expectedOled : nil,
-                expectedText: expectedText?.isEmpty == false ? expectedText : nil,
-                completed: false,
-                observed: false
-            ))
-        }
-
-        return .success(TutorSequence(
-            title: resolvedTitle,
-            autoAdvance: autoAdvance,
-            currentIndex: 0,
-            steps: parsedSteps
-        ))
     }
 }
 
