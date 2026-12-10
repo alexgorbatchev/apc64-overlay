@@ -708,5 +708,17 @@ final class PadCoachTests: XCTestCase {
         let orderModel = OverlayModel(startServices: false, autoClaimDAW: true)
         _ = orderModel.handle(#"show custom pad:3,2 --hold shift --text "Open the Global menu, then pick Standalone""#)
         try render("06-numbered-presses.png", rootView: FaceplateView(model: orderModel, resources: resources))
+
+        // 7. The last step just pressed: drill done, the pad flashes a green check
+        let doneModel = OverlayModel(startServices: false, autoClaimDAW: true)
+        doneModel.transport = MockAPC64Transport()
+        doneModel.updatePorts(
+            sources: ["APC64 DAW", "APC64 Notes", "APC64 MIDI", "APC64 Custom"],
+            destinations: ["APC64 DAW", "APC64 Notes", "APC64 MIDI", "APC64 Custom"]
+        )
+        _ = doneModel.handle("seq start In-key drill --auto-advance")
+        _ = doneModel.handle("seq add track:8")
+        doneModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .controlPress(controlID: "track:8", velocity: 127)))
+        try render("07-drill-done.png", rootView: FaceplateView(model: doneModel, resources: resources))
     }
 }

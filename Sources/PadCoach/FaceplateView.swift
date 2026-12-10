@@ -184,6 +184,11 @@ struct FaceplateView: View {
                     }
                 }
 
+                // A press that satisfied a step: green outline and a check, briefly
+                if let ackID = model.acknowledgedControl, let control = faceplate.control(for: ackID) {
+                    acknowledgedHighlight(for: control, scale: scale, bounds: proxy.size)
+                }
+
                 // Combo HOLD controls (orange outline + HOLD pill)
                 ForEach(model.activeHoldControls, id: \.self) { holdID in
                     if let control = faceplate.control(for: holdID) {
@@ -249,6 +254,32 @@ struct FaceplateView: View {
             let dotLevel = Double(dotIndex) / 8.0
             return dotLevel <= clamped + 0.04
         }
+    }
+
+    @ViewBuilder
+    private func acknowledgedHighlight(for control: ControlGeometry, scale: CGFloat, bounds: CGSize) -> some View {
+        let scaled = scaleRect(control.rect, by: scale)
+        let badgeSize = CGSize(width: max(16, 15 * scale), height: max(16, 15 * scale))
+        let badgeCenter = pointerCenter(for: scaled, side: control.pointerSide, badgeSize: badgeSize, gap: 3.0 * scale, bounds: bounds)
+        ZStack {
+            ControlOutlineShape(kind: control.shape, scale: scale)
+                .fill(modeGreen.opacity(0.45))
+                .overlay(
+                    ControlOutlineShape(kind: control.shape, scale: scale)
+                        .stroke(modeGreen, lineWidth: max(2.4, 2.2 * scale))
+                )
+                .shadow(color: modeGreen.opacity(0.85), radius: 6, x: 0, y: 0)
+                .frame(width: scaled.width, height: scaled.height)
+                .position(x: scaled.midX, y: scaled.midY)
+            Image(systemName: "checkmark")
+                .font(.system(size: badgeSize.height * 0.62, weight: .black))
+                .foregroundStyle(.black)
+                .frame(width: badgeSize.width, height: badgeSize.height)
+                .background(modeGreen, in: RoundedRectangle(cornerRadius: 4))
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.black.opacity(0.65), lineWidth: 1))
+                .position(badgeCenter)
+        }
+        .zIndex(21)
     }
 
     @ViewBuilder

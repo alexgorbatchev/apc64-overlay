@@ -13,6 +13,10 @@ typealias APC64Transport = MIDITransport
 final class OverlayModel: ObservableObject {
     @Published private(set) var target = Target()
     @Published private(set) var sequence: TutorSequence?
+    /// The control whose press just satisfied a step; the HUD flashes it green with a check.
+    @Published private(set) var acknowledgedControl: String?
+    var acknowledgementSeconds: Double = 1.2
+    private var acknowledgementReset: Task<Void, Never>?
     @Published private(set) var ownership: ProxyOwnership = .offline
     @Published private(set) var deviceMode: APC64PadMode?
     @Published private(set) var identity: APC64Identity?
@@ -1425,6 +1429,7 @@ final class OverlayModel: ObservableObject {
         }
 
         guard matched else { return }
+        acknowledge(triggeredControl.flatMap { step.controls.contains($0) ? $0 : nil } ?? modeControl ?? step.controls.first ?? step.hold.first)
         seq.steps[seq.currentIndex].observed = true
         if seq.autoAdvance {
             seq.steps[seq.currentIndex].completed = true
@@ -1434,6 +1439,17 @@ final class OverlayModel: ObservableObject {
         }
         sequence = seq
         syncTargetFromSequence()
+    }
+
+    private func acknowledge(_ control: String?) {
+        acknowledgedControl = control
+        acknowledgementReset?.cancel()
+        let seconds = acknowledgementSeconds
+        acknowledgementReset = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.acknowledgedControl = nil
+        }
     }
 
     func apc64StateJSON() -> [String: Any] {
