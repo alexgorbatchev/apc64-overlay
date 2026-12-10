@@ -6,10 +6,13 @@ public enum APC64PadMode: UInt8, Codable, CaseIterable, Equatable {
     case overview = 1
     case note = 2
     case chord = 3
+    case noteConfig = 4
     case drum = 5
     case stepSeq = 6
+    case stepSeqConfig = 7
     case project = 8
     case custom = 9
+    case global = 10
 
     public var cliName: String {
         switch self {
@@ -17,10 +20,13 @@ public enum APC64PadMode: UInt8, Codable, CaseIterable, Equatable {
         case .overview: return "overview"
         case .note: return "note"
         case .chord: return "chord"
+        case .noteConfig: return "note-config"
         case .drum: return "drum"
         case .stepSeq: return "step-seq"
+        case .stepSeqConfig: return "step-seq-config"
         case .project: return "project"
         case .custom: return "custom"
+        case .global: return "global"
         }
     }
 
@@ -30,21 +36,24 @@ public enum APC64PadMode: UInt8, Codable, CaseIterable, Equatable {
         case .overview: return "OVERVIEW"
         case .note: return "NOTE"
         case .chord: return "CHORD"
+        case .noteConfig: return "NOTE CONFIG"
         case .drum: return "DRUM"
         case .stepSeq: return "STEP SEQ"
+        case .stepSeqConfig: return "STEP SEQ CONFIG"
         case .project: return "PROJECT"
         case .custom: return "CUSTOM"
+        case .global: return "GLOBAL"
         }
     }
 
     public var controlID: String? {
         switch self {
         case .session, .overview: return "session"
-        case .note, .drum: return "note"
+        case .note, .noteConfig, .drum: return "note"
         case .chord: return "chord"
-        case .stepSeq: return "step-seq"
+        case .stepSeq, .stepSeqConfig: return "step-seq"
         case .project: return "project"
-        case .custom: return "custom"
+        case .custom, .global: return "custom"
         }
     }
 
