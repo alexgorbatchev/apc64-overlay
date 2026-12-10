@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import APC64Kit
 @testable import APC64Overlay
@@ -286,6 +288,60 @@ final class LaunchpadDriverTests: XCTestCase {
         XCTAssertEqual(model.launchpad.ownership, .passive)
     }
 
+    func testRenderLaunchpadHUDSnapshotsWhenRequested() throws {
+        guard let dir = ProcessInfo.processInfo.environment["APC64_SNAPSHOT_DIR"], !dir.isEmpty else { return }
+        _ = NSApplication.shared
+        let outputURL = URL(fileURLWithPath: dir, isDirectory: true)
+        try FileManager.default.createDirectory(at: outputURL, withIntermediateDirectories: true)
+        let resources = AppResourceMonitor(autoStart: false)
+
+        func render(_ model: OverlayModel, _ name: String) throws {
+            let size = NSSize(width: 952, height: 506)
+            let hosting = NSHostingView(rootView: FaceplateView(model: model, resources: resources))
+            hosting.frame = NSRect(origin: .zero, size: size)
+            let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = hosting
+            hosting.layoutSubtreeIfNeeded()
+            let rep = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: outputURL.appendingPathComponent(name))
+        }
+
+        // Observing Note layout with a guided step on the Sequencer button.
+        let (note, _, _) = connectedModel()
+        midi(note, [0xF0, 0x7E, 0x00, 0x06, 0x02, 0x00, 0x20, 0x29, 0x13, 0x01, 0x00, 0x00, 0x00, 0x04, 0x05, 0x08, 0xF7])
+        layout(note, .note)
+        _ = note.handle("seq start \"First beat\"")
+        _ = note.handle("seq add sequencer --text \"Press SEQUENCER\"")
+        _ = note.handle("seq add pad:-1,1 --hold shift --color red --text \"Hold SHIFT and tap the bottom-left pad\"")
+        try render(note, "11-launchpad-note.png")
+
+        // Programmer mode with app-lit LEDs, a held pad and a combo step.
+        let (programmer, _, _) = connectedModel()
+        _ = programmer.handle("mode programmer")
+        for (i, color) in ["red", "orange", "yellow", "green", "cyan", "blue", "purple", "magenta"].enumerated() {
+            _ = programmer.handle("led pad:-1,\(i + 1) \(color)")
+        }
+        _ = programmer.handle("led scene:1 green pulse")
+        _ = programmer.handle("rgb record #FF2020")
+        midi(programmer, [0x90, 44, 100])
+        _ = programmer.handle("show pad:5,4 --hold shift --text \"Hold SHIFT and press the lit pad\"")
+        try render(programmer, "12-launchpad-programmer.png")
+    }
+
+    func testSavedManualPageIsPerDeviceWithLegacyFallback() {
+        let store = UIStateStore.memory()
+        store.update { $0.manualPage = 30 } // written before per-device pages existed
+        let model = OverlayModel(startServices: false, autoClaimDAW: false, uiState: store, launchpad: LaunchpadDriver(startServices: false))
+        XCTAssertEqual(model.savedManualPage, 30, "an old single page belongs to the APC64")
+        model.switchDevice(to: .launchpad, byUser: true)
+        XCTAssertNil(model.savedManualPage, "the Launchpad guide has no saved page yet")
+        store.update { $0.manualPages = ["launchpad": 5, "apc64": 12] }
+        XCTAssertEqual(model.savedManualPage, 5)
+        model.switchDevice(to: .apc64, byUser: true)
+        XCTAssertEqual(model.savedManualPage, 12, "a per-device page wins over the old single page")
+    }
+
     func testControllerKindNamesAndAliases() {
         XCTAssertEqual(ControllerKind.parse("APC"), .apc64)
         XCTAssertEqual(ControllerKind.parse("lp"), .launchpad)
@@ -293,6 +349,8 @@ final class LaunchpadDriverTests: XCTestCase {
         XCTAssertNil(ControllerKind.parse("push"))
         XCTAssertEqual(ControllerKind.apc64.displayName, "Akai APC64")
         XCTAssertEqual(ControllerKind.launchpad.displayName, "Novation Launchpad Pro MK3")
+        XCTAssertEqual(ControllerKind.apc64.shortName, "APC64")
+        XCTAssertEqual(ControllerKind.launchpad.shortName, "Launchpad Pro")
     }
 
     func testHooksStayQuietWhileTheAPC64IsActive() {

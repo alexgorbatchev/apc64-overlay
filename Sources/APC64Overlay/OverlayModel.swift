@@ -488,6 +488,7 @@ final class OverlayModel: ObservableObject {
         uiState.update {
             $0.manualOpen = true
             $0.manualPage = page
+            $0.manualPages = ($0.manualPages ?? [:]).merging([activeDevice.rawValue: page]) { _, new in new }
         }
     }
 
@@ -515,14 +516,14 @@ final class OverlayModel: ObservableObject {
                 return
             }
         }
-        let page = min(max(uiState.state.manualPage ?? 1, 1), manual.document?.pageCount ?? 1)
+        let page = min(max(savedManualPage ?? 1, 1), manual.document?.pageCount ?? 1)
         guard (try? presentManual(page: page)) != nil else { return }
         appendEvent(source: "HUD", kind: "manual-opened", controlId: nil, channel: nil, note: nil, controller: nil, value: page, mode: nil, message: "Manual opened at page \(page) by user")
     }
 
     /// Reopens the viewer at the saved page when it was open at the last quit.
     func restoreSavedManual() {
-        guard uiState.state.manualOpen, let page = uiState.state.manualPage, manual.document != nil else { return }
+        guard uiState.state.manualOpen, let page = savedManualPage, manual.document != nil else { return }
         if (try? presentManual(page: page)) == nil {
             uiState.update { $0.manualOpen = false }
         }
@@ -1400,6 +1401,12 @@ extension OverlayModel {
         activeDevice == .launchpad ? launchpad.layout == .note : deviceMode == .note
     }
 
+    /// The active device's last viewed guide page. Layout files written before per-device
+    /// pages existed recorded APC64 pages only, so their single page applies to the APC64.
+    var savedManualPage: Int? {
+        uiState.state.manualPages?[activeDevice.rawValue] ?? (activeDevice == .apc64 ? uiState.state.manualPage : nil)
+    }
+
     var activeIsConnected: Bool {
         activeDevice == .launchpad ? launchpad.isConnected : isConnected
     }
@@ -1491,7 +1498,7 @@ extension OverlayModel {
         if kind == .apc64, autoClaimDAW, isConnected, ownership != .activeDAW {
             claimDAWMode()
         }
-        appendEvent(source: "Proxy", kind: "device", controlId: nil, channel: nil, note: nil, controller: nil, value: nil, mode: kind.rawValue, message: "Active device → \(kind.displayName)")
+        appendEvent(source: "Proxy", kind: "device", controlId: nil, channel: nil, note: nil, controller: nil, value: nil, mode: kind.rawValue, message: "Device → \(kind.shortName)")
     }
 
     /// One device at a time: when the active device is not connected and the other one is,
@@ -1534,5 +1541,66 @@ extension OverlayModel: ControllerSessionHooks {
 
     func deviceConnectionChanged() {
         selectConnectedDevice()
+    }
+}
+
+// MARK: - HUD summary
+
+/// What the HUD's device panel and status badge show for the active device.
+struct HUDDeviceInfo: Equatable {
+    enum Status: Equatable {
+        case offline, observing, hosting
+    }
+
+    var name: String
+    var modeName: String?
+    var modeControlID: String?
+    var ownershipLabel: String
+    var status: Status
+    var ports: String
+    var firmware: String?
+}
+
+extension OverlayModel {
+    var hudDeviceInfo: HUDDeviceInfo {
+        switch activeDevice {
+        case .apc64:
+            let status: HUDDeviceInfo.Status = ownership == .offline ? .offline : (ownership == .activeDAW ? .hosting : .observing)
+            return HUDDeviceInfo(
+                name: "APC64",
+                modeName: deviceMode?.displayName,
+                modeControlID: deviceMode?.controlID,
+                ownershipLabel: ownership.badgeLabel,
+                status: status,
+                ports: "\(sourceCount) IN · \(destinationCount) OUT",
+                firmware: identity?.firmware
+            )
+        case .launchpad:
+            let lp = launchpad
+            let label: String
+            let status: HUDDeviceInfo.Status
+            if !lp.isConnected {
+                label = "OFFLINE"
+                status = .offline
+            } else if lp.isProgrammer {
+                label = "PROGRAMMER"
+                status = .hosting
+            } else if lp.ownership == .daw {
+                label = "DAW MODE"
+                status = .hosting
+            } else {
+                label = "OBSERVING"
+                status = .observing
+            }
+            return HUDDeviceInfo(
+                name: "LAUNCHPAD PRO",
+                modeName: lp.layout.map { $0.cliName.replacingOccurrences(of: "-", with: " ").uppercased() },
+                modeControlID: lp.layout?.modeButton,
+                ownershipLabel: label,
+                status: status,
+                ports: "\(lp.inputPorts.count) IN · \(lp.outputPorts.count) OUT",
+                firmware: lp.firmware
+            )
+        }
     }
 }

@@ -1,6 +1,6 @@
 # APC64 Overlay
 
-Native macOS floating visual HUD and full-access CoreMIDI/SysEx proxy for the Akai APC64. Designed for hands-free, voice-driven workflows alongside openDAW or standalone use—stays above other windows, is draggable and resizable, and exposes live controller telemetry and hardware control over a local Unix socket.
+Native macOS floating visual HUD and CoreMIDI/SysEx proxy for the Akai APC64 and the Novation Launchpad Pro [MK3], one device at a time. Designed for hands-free, voice-driven workflows alongside openDAW or standalone use—stays above other windows, is draggable and resizable, and exposes live controller telemetry and hardware control over a local Unix socket.
 
 ## Quick reference
 
@@ -8,6 +8,7 @@ Native macOS floating visual HUD and full-access CoreMIDI/SysEx proxy for the Ak
 |---|---|
 | [Run](#run) | Build and launch the HUD/proxy |
 | [Control & proxy CLI](#control--proxy-cli) | Query device state/events or drive LEDs, OLED, modes, and SysEx |
+| [Launchpad Pro MK3](#launchpad-pro-mk3) | Second device: modes, lighting, and what is still unverified |
 | [Hardware capabilities & limits](#hardware-capabilities--limits) | Verified firmware 1.2.1.6 surface & SysEx boundaries |
 | [References](#references) | Official geometry and protocol specifications |
 
@@ -23,6 +24,8 @@ By default, the app claims APC64 DAW host mode when an APC64 connects (compatibl
 ```sh
 .build/debug/apc64-overlay --passive
 ```
+
+The HUD shows one device at a time: the only connected one, otherwise the last one chosen with `apc64-overlay device <apc64|launchpad>` (saved across restarts). Switching releases the previous device back to standalone use.
 
 The required independent recipes are `just setup` and `just run`; `just test` and `just check` cover protocol, proxy, geometry, and build verification.
 
@@ -101,6 +104,25 @@ apc64-overlay raw-sysex <F0 ... F7 hex bytes>
 
 Invalid control IDs and malformed commands return explicit `error:` responses. `state` (and `status`) returns connected ports, ownership mode (`daw-host`, `passive`, `offline`), live pad mode, firmware/serial identity, held controls, live held MIDI notes with recognized chord (`currentChord`) and recent chord trail (`chordTrail`), Note-view calibration status, live touch-strip positions, OLED text cache, active HUD target, and recent decoded events. Control IDs cover all 128 hardware controls (`pad:1,1`–`pad:8,8` with negative indices `-1` to `-8` supported from the bottom or right, e.g. `pad:-3,4` resolves to `pad:6,4`, `session`, `note`, `chord`, `step-seq`, `project`, `custom`, `play`, `stop`, `record`, `scene:1`–`scene:8`, `strip:left:1`–`4`, `strip:right:1`–`4`, `track:1`–`8`, `track-control:1`–`8`, left-column function/mode buttons, `left`/`right`/`up`/`down`, `oled`, `encoder`, and `none`).
 
+## Launchpad Pro MK3
+
+The Launchpad is observe-only by default, so Note, Chord, Custom and Sequencer keep playing into the DAW: the overlay reads notes on `LPProMK3 MIDI` and the layout reports the device sends on every view change.
+
+```sh
+apc64-overlay device launchpad
+apc64-overlay claim                  # DAW mode: Session view and DAW-port buttons belong to the overlay
+apc64-overlay mode session           # needs DAW mode
+apc64-overlay mode programmer        # full control of all 106 LEDs; pads stop playing musical layouts
+apc64-overlay led pad:-1,1 red pulse # palette light: steady | flash | pulse
+apc64-overlay rgb play "#ff8000"     # exact RGB (Programmer mode)
+apc64-overlay mode live              # back to the device's own layouts
+apc64-overlay release                # leave Programmer and DAW mode
+```
+
+Control IDs follow the APC64 conventions where they overlap (`pad:<row>,<col>` with row 1 at the top, `scene:1..8`, `track:1..8`, `track-control:1..8`, `shift`, `up`/`down`/`left`/`right`), plus `session`, `note`, `chord`, `custom`, `sequencer`, `projects`, `clear`, `duplicate`, `quantise`, `fixed-length`, `play`, `record`, `logo` and `setup` (no MIDI). The HUD mirrors app lights in Programmer mode and in host-drawn Session view; other layouts draw their own pads, which the device never reports.
+
+The protocol follows Novation's Programmer's Reference. Not yet confirmed on hardware: macOS port names, which port accepts SysEx (setup messages go to both MIDI and DAW ports), the layout-report bytes, button CC values, Programmer-mode aftertouch, and palette RGB (sampled from Novation's swatch chart).
+
 ## Hardware capabilities & limits
 
 - **Full DAW-port telemetry & output (firmware 1.2.1.6):** In DAW host mode, the proxy receives live pad-mode reports (`0x19`), physical button/transport/track/scene/shift/encoder presses, 14-bit touch-strip positions, and played notes/velocity/poly-aftertouch across all 4 USB MIDI ports (`DAW`, `Notes`, `MIDI`, `Custom`). It can drive Session/button/strip LEDs with the exact 128-entry APC64/Ableton RGB palette (by index, name, or nearest `#RRGGBB`), OLED text/backlight, programmatic mode switches, Global Settings (`0x17`/`0x18`), and Project slots 0–24 (`0x13`/`0x14`).
@@ -112,6 +134,7 @@ Invalid control IDs and malformed commands return explicit `error:` responses. `
 ## References
 
 - [APC64 User Guide, official PDF, page 5](https://cdn.inmusicbrands.com/akai/APC64/APC64%20-%20User%20Guide%20-%20v1.1.pdf#page=5) — front-panel geometry; Step Sequencer pp. 30–38; editor/custom mode pp. 50–60.
+- [Launchpad Pro [MK3] Programmer's Reference](https://fael-downloads-prod.focusrite.com/customer/prod/s3fs-public/downloads/LPP3_prog_ref_guide_200415.pdf) — modes, layouts, control indices, LED messages; [User Guide](https://fael-downloads-prod.focusrite.com/customer/prod/s3fs-public/downloads/Launchpad%20Pro%20User%20Guide.pdf) p11 for the top view.
 - [apc64-control protocol specification](https://github.com/esazhin/apc64-control/blob/main/PROTOCOL-SPEC.md) — DAW-mode handshake, surface mappings, LED/OLED control, and 7-bit packed Project/Global SysEx layouts.
 
 No manual PDF, personal logs, screenshots, serials, or machine-specific paths are stored in this repository.

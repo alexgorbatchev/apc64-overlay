@@ -85,6 +85,10 @@ struct CLI {
         usage: apc64-overlay [--passive]
                apc64-overlay <command> [args...]
 
+        Devices (one at a time; control IDs, colours and device commands follow the active one):
+          device                                 List devices, connection and the active one
+          device <apc64|launchpad>               Switch the HUD and commands to a device (saved)
+
         HUD, Sequences & State:
           show <ctrl...> [--hold <c>] [--color <c>] [--oled <t>] [--text <t>] [--expect <t>]
           seq start [title] [--auto-advance]     Start a new incremental sequence
@@ -119,6 +123,16 @@ struct CLI {
           manual show <page> [--find <t>]... [--box x,y,w,h]... [--text <caption>]
                                                  Show the page to the user with highlights
           manual hide                            Close the manual viewer
+
+        Launchpad Pro MK3 Control (when it is the active device; observe-only until claim):
+          claim | release                        Enter or leave DAW mode (release also leaves Programmer)
+          mode <live|programmer|session|note|chord|custom|sequencer|...>
+                                                 Switch layout; Session needs DAW mode
+          led <ctrl> <0..127|name|#hex> [steady|flash|pulse]
+                                                 Palette-light a pad or button (DAW or Programmer mode)
+          rgb <ctrl> <#hex|name|0..127>          Exact RGB light (Programmer mode)
+          led-clear | identity                   Clear app lights / query firmware
+          raw-midi <1..3 hex bytes> | raw-sysex <F0 ... F7 hex bytes>
 
         APC64 Proxy & Hardware Control:
           claim | release                        Enable or disable APC64 DAW host mode

@@ -48,11 +48,11 @@ public struct LaunchpadFaceplate: FaceplateGeometry {
                 rect: CGRect(x: columnCenterX(i + 1) - w / 2, y: 13.8, width: w, height: h),
                 shape: .roundedRect(cornerRadius: 1.6),
                 displayName: LaunchpadControls.displayName(for: id) ?? id.uppercased(),
-                pointerSide: .below
+                pointerSide: .above
             ))
         }
-        result.append(ControlGeometry(id: "shift", rect: CGRect(x: 20.3, y: 18.9, width: 10.2, height: 10.0), shape: .roundedRect(cornerRadius: 1.4), displayName: "SHIFT", pointerSide: .below))
-        result.append(ControlGeometry(id: "logo", rect: CGRect(x: 231.7, y: 13.1, width: 21.6, height: 21.6), shape: .roundedRect(cornerRadius: 1.6), displayName: "LOGO", pointerSide: .below))
+        result.append(ControlGeometry(id: "shift", rect: CGRect(x: 20.3, y: 18.9, width: 10.2, height: 10.0), shape: .roundedRect(cornerRadius: 1.4), displayName: "SHIFT", pointerSide: .above))
+        result.append(ControlGeometry(id: "logo", rect: CGRect(x: 231.7, y: 13.1, width: 21.6, height: 21.6), shape: .roundedRect(cornerRadius: 1.6), displayName: "LOGO", pointerSide: .above))
 
         // Left column: ▲ ▼ Clear Duplicate Quantise Fixed Length Play Record beside pad rows 1–8.
         for (i, entry) in LaunchpadControls.leftColumn.enumerated() {

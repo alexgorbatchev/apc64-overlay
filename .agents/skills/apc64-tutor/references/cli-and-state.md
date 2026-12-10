@@ -17,14 +17,16 @@ Invalid control IDs fail with `error:` and exit code `2`.
 
 ## `state` JSON fields
 
-Key top-level fields returned by `apc64-overlay state` (alias `status`):
+Key top-level fields returned by `apc64-overlay state` (alias `status`). With the Launchpad active, APC64-only fields (`dawModeActive`, `stripValues`, `oledLines`, `serial`, `globalSettings`) are absent:
 
 | Field | Type / Values | Meaning |
 |---|---|---|
-| `connected` | `bool` | At least one APC64 MIDI port detected |
-| `ownership` | `"daw-host" \| "passive" \| "offline"` | Current proxy ownership state |
+| `device` | `"apc64" \| "launchpad"` | Active device; the remaining fields describe it |
+| `connected` | `bool` | At least one MIDI port of the active device detected |
+| `ownership` | `"daw-host" \| "passive" \| "offline"`, plus `"programmer"` on the Launchpad | Current proxy ownership state |
 | `dawModeActive` | `bool` | Whether DAW host SysEx mode is claimed |
 | `currentMode` | `"session" \| "overview" \| "note" \| "chord" \| "drum" \| "step-seq" \| "project" \| "custom" \| "unknown"` | Last mode reported by hardware (`0x19`) or set via `mode` |
+| `page` | `int` (Launchpad only) | Page of the current Launchpad layout (Custom 0–7, Sequencer views 0–3); `currentMode` holds the layout name, e.g. `note`, `sequencer`, `programmer` |
 | `shiftHeld` | `bool` | Live physical Shift state |
 | `heldControls` | `[string]` | Currently held DAW controls plus calibrated Note-mode pads |
 | `heldNotes` | `[int]` | Currently held MIDI note numbers (`0..127`) |

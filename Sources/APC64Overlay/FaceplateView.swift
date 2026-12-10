@@ -1,5 +1,6 @@
 import AppKit
 import APC64Kit
+import LaunchpadKit
 import OverlayCore
 import SwiftUI
 
@@ -38,24 +39,28 @@ struct FaceplateView: View {
     }
 
     private var statusColor: Color {
-        switch model.ownership {
-        case .activeDAW: return modeGreen
-        case .passive: return accentYellow
+        switch model.hudDeviceInfo.status {
+        case .hosting: return modeGreen
+        case .observing: return accentYellow
         case .offline: return Color(white: 0.56)
         }
     }
 
     private var hardwareCanvas: some View {
         GeometryReader { proxy in
-            let scaleX = proxy.size.width / FaceplateLayout.canvasSize.width
-            let scaleY = proxy.size.height / FaceplateLayout.canvasSize.height
+            let faceplate = model.activeFaceplate
+            let scaleX = proxy.size.width / faceplate.canvasSize.width
+            let scaleY = proxy.size.height / faceplate.canvasSize.height
             let scale = min(scaleX, scaleY)
+            let isAPC64 = model.activeDevice == .apc64
             let holdSet = Set(model.activeHoldControls)
             let primaryList = model.activePrimaryControls
             let primarySet = Set(primaryList)
 
             ZStack(alignment: .topLeading) {
-                if let nsImage = FaceplateAssets.faceplateImage {
+                if !isAPC64 {
+                    LaunchpadFaceplateArt(scale: scale)
+                } else if let nsImage = FaceplateAssets.faceplateImage {
                     Image(nsImage: nsImage)
                         .resizable()
                         .interpolation(.high)
@@ -68,7 +73,7 @@ struct FaceplateView: View {
                 }
 
                 // Live or expected OLED screen readout rendered directly inside the hardware OLED glass
-                if let oledControl = FaceplateLayout.control(for: "oled"),
+                if isAPC64, let oledControl = FaceplateLayout.control(for: "oled"),
                    let previewLines = oledDisplayPreviewLines, !previewLines.isEmpty {
                     let scaled = scaleRect(oledControl.rect, by: scale)
                     VStack(spacing: 1) {
@@ -87,7 +92,7 @@ struct FaceplateView: View {
 
                 // Live touch strip levels & 9 hardware side LED dots per strip
                 ForEach(1...8, id: \.self) { stripIndex in
-                    if let level = model.stripValues[stripIndex] {
+                    if isAPC64, let level = model.stripValues[stripIndex] {
                         let ledMode = model.stripLEDModes[stripIndex] ?? 1
                         let ledColor = stripDotColor(for: stripIndex, mode: ledMode)
                         let id = APC64Protocol.stripControlID(forHardwareIndex: stripIndex - 1)
@@ -132,13 +137,13 @@ struct FaceplateView: View {
                 }
 
                 // Lights mirrored from the device: host-drawn Session LEDs and Custom-view project colours
-                DeviceLightsLayer(lights: model.deviceLights, scale: scale)
+                DeviceLightsLayer(lights: model.deviceLights, faceplate: faceplate, scale: scale)
 
                 // Active hardware mode indicator (subtle green rim unless highlighted by tutor)
-                if let modeID = model.deviceMode?.controlID,
+                if let modeID = model.hudDeviceInfo.modeControlID,
                    !primarySet.contains(modeID),
                    !holdSet.contains(modeID),
-                   let modeControl = FaceplateLayout.control(for: modeID) {
+                   let modeControl = faceplate.control(for: modeID) {
                     let scaled = scaleRect(modeControl.rect, by: scale)
                     ControlOutlineShape(kind: modeControl.shape, scale: scale)
                         .fill(modeGreen.opacity(0.14))
@@ -152,7 +157,7 @@ struct FaceplateView: View {
 
                 // Live physically held controls (including calibrated Note-mode pads)
                 ForEach(Array(model.allHeldControlsForHUD).sorted(), id: \.self) { heldID in
-                    if let heldControl = FaceplateLayout.control(for: heldID) {
+                    if let heldControl = faceplate.control(for: heldID) {
                         let scaled = scaleRect(heldControl.rect, by: scale)
                         ControlOutlineShape(kind: heldControl.shape, scale: scale)
                             .fill(liveCyan.opacity(0.14))
@@ -166,7 +171,7 @@ struct FaceplateView: View {
                 }
 
                 if showAlignmentOverlay {
-                    ForEach(FaceplateLayout.controls) { control in
+                    ForEach(faceplate.controls) { control in
                         let scaledRect = scaleRect(control.rect, by: scale)
                         ControlOutlineShape(kind: control.shape, scale: scale)
                             .fill(Color.cyan.opacity(0.14))
@@ -181,14 +186,14 @@ struct FaceplateView: View {
 
                 // Combo HOLD controls (orange outline + HOLD pill)
                 ForEach(model.activeHoldControls, id: \.self) { holdID in
-                    if let control = FaceplateLayout.control(for: holdID) {
+                    if let control = faceplate.control(for: holdID) {
                         holdHighlight(for: control, scale: scale, bounds: proxy.size)
                     }
                 }
 
                 // Primary target controls (yellow outline + pointer + optional expected color dot)
                 ForEach(Array(primaryList.enumerated()), id: \.element) { idx, controlID in
-                    if let control = FaceplateLayout.control(for: controlID) {
+                    if let control = faceplate.control(for: controlID) {
                         activeHighlight(
                             for: control,
                             scale: scale,
@@ -201,8 +206,8 @@ struct FaceplateView: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .aspectRatio(FaceplateLayout.aspectRatio, contentMode: .fit)
-        .frame(minWidth: 520, idealWidth: 660, maxWidth: .infinity)
+        .aspectRatio(model.activeFaceplate.aspectRatio, contentMode: .fit)
+        .frame(minWidth: 520, idealWidth: 660, maxWidth: .infinity, alignment: .trailing)
     }
 
     private var oledDisplayPreviewLines: [String]? {
@@ -366,7 +371,7 @@ struct FaceplateView: View {
     }
 
     private var sidebar: some View {
-        let activeControl = FaceplateLayout.control(for: model.target.id)
+        let activeControl = model.activeFaceplate.control(for: model.target.id)
         let isTargeted = !model.activePrimaryControls.isEmpty || !model.activeHoldControls.isEmpty
         let activeSequence = model.sequence
         let currentStep = activeSequence?.currentStep
@@ -415,7 +420,7 @@ struct FaceplateView: View {
                             .overlay(RoundedRectangle(cornerRadius: 5).stroke(borderSubtle, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
-                    .help(model.manualView == nil ? "Open the APC64 User Guide" : "Close the APC64 User Guide")
+                    .help(model.manualView == nil ? "Open the \(model.manual.source.title)" : "Close the \(model.manual.source.title)")
                     .accessibilityLabel(model.manualView == nil ? "Open manual" : "Close manual")
 
                     Button {
@@ -445,7 +450,7 @@ struct FaceplateView: View {
                 if let step = currentStep, (!step.hold.isEmpty || step.controls.count > 1) {
                     HStack(spacing: 4) {
                         ForEach(step.hold, id: \.self) { id in
-                            let name = FaceplateLayout.control(for: id)?.displayName ?? id.uppercased()
+                            let name = model.activeCatalog.displayName(for: id) ?? id.uppercased()
                             Text("HOLD \(name)")
                                 .font(AppFonts.font(size: 8.5, weight: .bold))
                                 .foregroundStyle(.black)
@@ -460,7 +465,7 @@ struct FaceplateView: View {
                                 .foregroundStyle(Color(white: 0.7))
                         }
                         ForEach(step.controls.prefix(2), id: \.self) { id in
-                            let name = FaceplateLayout.control(for: id)?.displayName ?? id.uppercased()
+                            let name = model.activeCatalog.displayName(for: id) ?? id.uppercased()
                             Text(name)
                                 .font(AppFonts.font(size: 8.5, weight: .bold))
                                 .foregroundStyle(.black)
@@ -601,24 +606,24 @@ struct FaceplateView: View {
                     HStack(spacing: 5) {
                         telemetryCell(
                             label: "MODE",
-                            value: model.deviceMode?.displayName ?? "—",
-                            tint: model.deviceMode != nil ? modeGreen : Color(white: 0.62)
+                            value: model.hudDeviceInfo.modeName ?? "—",
+                            tint: model.hudDeviceInfo.modeName != nil ? modeGreen : Color(white: 0.62)
                         )
                         telemetryCell(
                             label: "PROXY",
-                            value: model.ownership.badgeLabel,
+                            value: model.hudDeviceInfo.ownershipLabel,
                             tint: statusColor
                         )
                     }
                     HStack(spacing: 5) {
                         telemetryCell(
                             label: "PORTS",
-                            value: "\(model.sourceCount) IN · \(model.destinationCount) OUT",
+                            value: model.hudDeviceInfo.ports,
                             tint: Color(white: 0.86)
                         )
                         telemetryCell(
                             label: "FIRMWARE",
-                            value: model.identity?.firmware ?? "—",
+                            value: model.hudDeviceInfo.firmware ?? "—",
                             tint: Color(white: 0.86)
                         )
                     }
@@ -677,9 +682,9 @@ struct FaceplateView: View {
                 Circle()
                     .fill(statusColor)
                     .frame(width: 5, height: 5)
-                Text(model.ownership.badgeLabel)
+                Text(model.hudDeviceInfo.ownershipLabel)
                     .font(AppFonts.font(size: 8.5, weight: .semibold))
-                    .foregroundStyle(model.ownership == .offline ? Color(white: 0.60) : statusColor)
+                    .foregroundStyle(model.hudDeviceInfo.status == .offline ? Color(white: 0.60) : statusColor)
                 Spacer(minLength: 4)
                 Text(resources.formattedReadout)
                     .font(AppFonts.font(size: 8.5, weight: .medium))
@@ -728,6 +733,7 @@ struct FaceplateView: View {
 /// a timeline only while at least one is present.
 struct DeviceLightsLayer: View {
     let lights: [String: DeviceLight]
+    var faceplate: FaceplateGeometry = APC64Faceplate()
     let scale: CGFloat
 
     var body: some View {
@@ -764,7 +770,7 @@ struct DeviceLightsLayer: View {
     private func lightsView(at t: TimeInterval) -> some View {
         ZStack(alignment: .topLeading) {
             ForEach(lights.keys.sorted(), id: \.self) { id in
-                if let light = lights[id], let control = FaceplateLayout.control(for: id) {
+                if let light = lights[id], let control = faceplate.control(for: id) {
                     let rect = CGRect(
                         x: control.rect.minX * scale,
                         y: control.rect.minY * scale,

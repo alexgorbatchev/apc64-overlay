@@ -221,7 +221,7 @@ final class ManualTests: XCTestCase {
         XCTAssertEqual(model.manualView?.highlights.count, 1)
         XCTAssertEqual((model.stateJSON()["manualPage"] as? [String: Any])?["page"] as? Int, 2)
         XCTAssertEqual((try json(model.handle("manual status"))["showing"] as? [String: Any])?["page"] as? Int, 2)
-        XCTAssertEqual(store.state, UIState(manualOpen: true, manualPage: 2))
+        XCTAssertEqual(store.state, UIState(manualOpen: true, manualPage: 2, manualPages: ["apc64": 2]))
 
         let seq = model.stateJSON()["latestSeq"] as? Int ?? 0
         model.turnManualPage(by: 1)
@@ -240,12 +240,12 @@ final class ManualTests: XCTestCase {
 
         // The saved state survives a restart.
         let reloaded = UIStateStore(url: stateURL)
-        XCTAssertEqual(reloaded.state, UIState(manualOpen: true, manualPage: 2))
+        XCTAssertEqual(reloaded.state, UIState(manualOpen: true, manualPage: 2, manualPages: ["apc64": 2]))
 
         model.hideManual(byUser: true)
         XCTAssertNil(model.manualView)
         XCTAssertEqual(model.events.first?.kind, "manual-closed")
-        XCTAssertEqual(store.state, UIState(manualOpen: false, manualPage: 2), "the last page is remembered after closing")
+        XCTAssertEqual(store.state, UIState(manualOpen: false, manualPage: 2, manualPages: ["apc64": 2]), "the last page is remembered after closing")
         model.turnManualPage(by: 1) // closed viewer ignores page keys
         XCTAssertNil(model.manualView)
 

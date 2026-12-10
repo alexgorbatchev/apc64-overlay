@@ -16,6 +16,14 @@ enum ControllerKind: String, CaseIterable, Equatable {
         }
     }
 
+    /// Compact name for narrow places such as the event list.
+    var shortName: String {
+        switch self {
+        case .apc64: return "APC64"
+        case .launchpad: return "Launchpad Pro"
+        }
+    }
+
     static func parse(_ raw: String) -> ControllerKind? {
         switch raw.lowercased() {
         case "apc64", "apc": return .apc64

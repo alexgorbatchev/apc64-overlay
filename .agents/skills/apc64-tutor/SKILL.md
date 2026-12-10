@@ -1,26 +1,27 @@
 ---
 name: apc64-tutor
-description: Use when tutoring, coaching, or guiding a user hands-free on an Akai APC64 with apc64-overlay, including setting up visual HUD cues or multi-step sequences, pointing at on-screen DAW or app controls such as openDAW in a browser, looking up or showing pages of the APC64 user guide or manual, inspecting live controller state or chords, streaming MIDI events, calibrating Note-mode pads, driving hardware LEDs, OLED, or modes, or performing guarded SysEx edits.
+description: Use when tutoring, coaching, or guiding a user hands-free on an Akai APC64 or a Novation Launchpad Pro MK3 with apc64-overlay, including switching the active device, setting up visual HUD cues or multi-step sequences, pointing at on-screen DAW or app controls such as openDAW in a browser, looking up or showing pages of the device's user guide or manual, inspecting live controller state or chords, streaming MIDI events, calibrating Note-mode pads, driving hardware LEDs, OLED, or modes, or performing guarded SysEx edits.
 author: alexgorbatchev
 metadata:
   created_on: 2026-12-09 11:23
-  last_modified: 2026-12-09 14:28
+  last_modified: 2026-12-09 16:05
   status: current
 ---
 
-Load [CLI contract and state schema](references/cli-and-state.md) before constructing non-pad control IDs, parsing `state` JSON fields, setting LED animation channels or strip modes, resolving a `point` coordinate error, or running `global-set`, `project-pad`, or `project-strip`. Run `apc64-overlay --help` for full subcommand syntax.
+Load [CLI contract and state schema](references/cli-and-state.md) before constructing non-pad control IDs, parsing `state` JSON fields, setting LED animation channels or strip modes, resolving a `point` coordinate error, or running `global-set`, `project-pad`, or `project-strip`. Run `apc64-overlay --help` for full subcommand syntax. Load [Launchpad Pro MK3](references/launchpad.md) whenever the active device is the Launchpad, before sending any Launchpad command or naming its controls.
 
 ## Session startup and DAW ownership
 
 1. Check whether the HUD/proxy is running with `apc64-overlay state`. Exit code `2` with `error: overlay is not running` means the app is not launched; start it with `just run` (or `.build/debug/apc64-overlay`).
-2. Match ownership to the user's host before sending any hardware output:
+2. Confirm the device: `state.device` is `apc64` or `launchpad`, and `apc64-overlay device` lists both with their connection. The overlay shows one device at a time (the only connected one, else the last chosen). When the user is learning the other device, run `apc64-overlay device <apc64|launchpad>`; switching closes the current guided steps and manual page and releases the previous device. Control IDs, colours, the manual and device commands follow the active device.
+3. Match APC64 ownership to the user's host before sending any APC64 hardware output (Launchpad ownership is in its reference):
    - **openDAW or standalone:** keep default `daw-host` mode (`claim`). Notes, velocity, poly aftertouch, and custom CCs continue flowing to `APC64 Notes` and `APC64 Custom` while the proxy receives DAW-port presses, mode reports, and touch strips and can drive OLED and Session LEDs.
    - **Ableton Live or Bitwig:** launch with `--passive` or run `apc64-overlay release`. Do not run `claim`, `mode`, `led`, `led-clear`, `oled`, `oled-color`, or `strip-led` while another DAW owns the `DAW` port.
-3. If `connected` is `false` in `state`, tell the user no APC64 USB MIDI ports are visible and continue only HUD-only instruction until hardware appears.
+4. If `connected` is `false` in `state`, tell the user no USB MIDI ports for the active device are visible and continue only HUD-only instruction until hardware appears.
 
 ## Hands-free voice tutoring loop
 
-The user's hands stay on the APC64 and communication is over voice. The HUD has no interactive confirmation buttons (only Manual and Quit); never instruct the user to click anything in the HUD to confirm a step.
+The user's hands stay on the controller and communication is over voice. The HUD has no interactive confirmation buttons (only Manual and Quit); never instruct the user to click anything in the HUD to confirm a step.
 
 - **Single cues:** use `apc64-overlay show <ctrl...> [--hold <ctrl>] [--color <c>] [--oled <t>] [--text <t>] [--expect <t>]`.
 - **Multi-step drills:** build incrementally so an error on step N never discards earlier steps:

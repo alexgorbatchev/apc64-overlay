@@ -35,7 +35,10 @@ public struct UIState: Codable, Equatable {
     public var hudFrame: StoredRect?
     public var manualFrame: StoredRect?
     public var manualOpen = false
+    /// Last viewed page of the open (or last open) guide.
     public var manualPage: Int?
+    /// Last viewed page per device, so each device's guide reopens where it was left.
+    public var manualPages: [String: Int]?
     /// The device the overlay last showed by user choice.
     public var activeDevice: String?
 }
