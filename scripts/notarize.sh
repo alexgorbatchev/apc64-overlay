@@ -14,11 +14,13 @@ mkdir -p "$work"
 zip="$work/PadCoach-submission.zip"
 
 codesign --verify --deep --strict --verbose=2 "$app"
-codesign -d --verbose=4 "$app" 2>&1 | grep -q "^Authority=Developer ID Application" || {
+# Capture first: grep -q exits early, and under pipefail codesign's broken pipe would fail the check.
+signature="$(codesign -d --verbose=4 "$app" 2>&1)"
+grep -q "^Authority=Developer ID Application" <<<"$signature" || {
   echo "error: $app is not signed with a Developer ID Application identity" >&2
   exit 1
 }
-codesign -d --verbose=4 "$app" 2>&1 | grep -q "flags=.*runtime" || {
+grep -q "flags=.*runtime" <<<"$signature" || {
   echo "error: $app is not signed with the hardened runtime" >&2
   exit 1
 }

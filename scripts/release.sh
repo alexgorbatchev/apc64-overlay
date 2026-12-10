@@ -33,7 +33,8 @@ trap 'rm -rf "$check"' EXIT
 tar -xzf dist/PadCoach_darwin_arm64.tar.gz -C "$check"
 xcrun stapler validate "$check/PadCoach.app"
 codesign --verify --deep --strict --verbose=2 "$check/PadCoach.app"
-spctl --assess --type execute --verbose=4 "$check/PadCoach.app" 2>&1 | grep -q "source=Notarized Developer ID"
+assessment="$(spctl --assess --type execute --verbose=4 "$check/PadCoach.app" 2>&1)"
+grep -q "source=Notarized Developer ID" <<<"$assessment"
 [ "$("$check/PadCoach.app/Contents/MacOS/padcoach" --version)" = "padcoach $version" ]
 
 git tag -a "$tag" -m "PadCoach $tag"
