@@ -202,6 +202,8 @@ public final class MIDIObserver: MIDITransport {
         let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bytes.count)
         buffer.initialize(from: bytes, count: bytes.count)
 
+        // CoreMIDI advances `data` as it sends, so by completion it no longer points at the
+        // allocation. The refCon carries the original buffer for the completion to free.
         let request = UnsafeMutablePointer<MIDISysexSendRequest>.allocate(capacity: 1)
         request.initialize(to: MIDISysexSendRequest(
             destination: dest,
@@ -210,10 +212,10 @@ public final class MIDIObserver: MIDITransport {
             complete: false,
             reserved: (0, 0, 0),
             completionProc: { reqPtr in
-                reqPtr.pointee.data.deallocate()
+                reqPtr.pointee.completionRefCon?.assumingMemoryBound(to: UInt8.self).deallocate()
                 reqPtr.deallocate()
             },
-            completionRefCon: nil
+            completionRefCon: UnsafeMutableRawPointer(buffer)
         ))
 
         let status = MIDISendSysex(request)
