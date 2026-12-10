@@ -720,5 +720,21 @@ final class PadCoachTests: XCTestCase {
         _ = doneModel.handle("seq add track:8")
         doneModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .controlPress(controlID: "track:8", velocity: 127)))
         try render("07-drill-done.png", rootView: FaceplateView(model: doneModel, resources: resources))
+
+        // 8. Device state is colour only; only the hold and the press to make have borders
+        let stateModel = OverlayModel(startServices: false, autoClaimDAW: true)
+        stateModel.transport = MockAPC64Transport()
+        stateModel.updatePorts(
+            sources: ["APC64 DAW", "APC64 Notes", "APC64 MIDI", "APC64 Custom"],
+            destinations: ["APC64 DAW", "APC64 Notes", "APC64 MIDI", "APC64 Custom"]
+        )
+        stateModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .padModeReport(.session)))
+        _ = stateModel.handle("led pad:1,1 red")
+        _ = stateModel.handle("led pad:1,8 green")
+        _ = stateModel.handle("led track:2 yellow")
+        _ = stateModel.handle("seq start Combo")
+        _ = stateModel.handle(#"seq add track:3 --hold shift --text "Hold SHIFT, press TRACK 3""#)
+        stateModel.ingest(MIDIIncoming(source: "APC64 DAW", isDAWPort: true, message: .controlPress(controlID: "scene:1", velocity: 127)))
+        try render("08-state-colour-only.png", rootView: FaceplateView(model: stateModel, resources: resources))
     }
 }

@@ -4,7 +4,7 @@ description: Use when tutoring, coaching, or guiding a user hands-free on an Aka
 author: alexgorbatchev
 metadata:
   created_on: 2026-12-09 11:23
-  last_modified: 2026-12-09 22:45
+  last_modified: 2026-12-09 23:10
   status: current
 ---
 
@@ -25,6 +25,7 @@ Load [CLI contract and state schema](references/cli-and-state.md) before constru
 The user's hands stay on the controller and communication is over voice. The HUD has no interactive confirmation buttons (only Manual and Quit); never instruct the user to click anything in the HUD to confirm a step.
 
 - **Never prose alone:** every spoken or written instruction to press, hold, play or find a control must be on the HUD in the same turn. This applies to setup steps the device cannot report, such as Global menu changes.
+- **What the HUD and device show:** the current step has bordered highlights (HOLD in orange, presses with arrows; numbered 1, 2… when a step has a hold or several presses), and the APC64 pulses that step's controls itself, so do not light upcoming steps with `led`: a lit or flashing control reads as the next press. Device state (lights, the active view, held controls) is colour only. A correct press flashes a green check; a finished drill shows DONE.
 - **Single cues:** use `padcoach show <ctrl...> [--hold <ctrl>] [--color <c>] [--oled <t>] [--text <t>] [--expect <t>]`.
 - **Multi-step drills:** build incrementally so an error on step N never discards earlier steps:
   1. `padcoach seq start "<title>" [--auto-advance]`

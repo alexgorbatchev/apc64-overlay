@@ -12,7 +12,9 @@ typealias APC64Transport = MIDITransport
 @MainActor
 final class OverlayModel: ObservableObject {
     @Published private(set) var target = Target()
-    @Published private(set) var sequence: TutorSequence?
+    @Published private(set) var sequence: TutorSequence? {
+        didSet { refreshStepLights() }
+    }
     /// The control whose press just satisfied a step; the HUD flashes it green with a check.
     @Published private(set) var acknowledgedControl: String?
     var acknowledgementSeconds: Double = 1.2
@@ -100,7 +102,51 @@ final class OverlayModel: ObservableObject {
                 _ = transport.sendChannelMIDI(msg, portHint: "DAW")
             }
         }
+        stepLights = [:]
+        refreshStepLights()
     }
+
+    /// Lights the current drill step on the APC64 so the device points at the same control as
+    /// the HUD: presses pulse in the step's colour (white by default), held controls glow
+    /// steady orange. When the step changes, the previous controls go back to whatever the
+    /// agent lit with `led`, or off.
+    private(set) var stepLights: [String: LEDCommand] = [:]
+
+    private func refreshStepLights() {
+        var wanted: [String: LEDCommand] = [:]
+        if activeDevice == .apc64, ownership == .activeDAW, let step = liveStep {
+            let color = step.expectedColor.flatMap(APC64Palette.parseIndex) ?? Self.stepWhite
+            for id in step.controls {
+                wanted[ControlID.normalize(id) ?? id] = LEDCommand(color: color == 0 ? Self.stepWhite : color, behavior: Self.stepPulse)
+            }
+            for id in step.hold {
+                wanted[ControlID.normalize(id) ?? id] = LEDCommand(color: Self.holdOrange, behavior: 6)
+            }
+        }
+        // Without host control the device ignores lights, and leaving DAW mode clears them.
+        guard activeDevice == .apc64, ownership == .activeDAW else {
+            stepLights = [:]
+            return
+        }
+        guard wanted != stepLights, let transport else { return }
+        for id in stepLights.keys where wanted[id] == nil {
+            let restore = appLEDs[id] ?? LEDCommand(color: 0, behavior: 6)
+            if let msg = APC64Protocol.controlLEDMessage(id: id, color: restore.color, behavior: restore.behavior) {
+                _ = transport.sendChannelMIDI(msg, portHint: "DAW")
+            }
+        }
+        for (id, led) in wanted.sorted(by: { $0.key < $1.key }) where stepLights[id] != led {
+            if let msg = APC64Protocol.controlLEDMessage(id: id, color: led.color, behavior: led.behavior) {
+                _ = transport.sendChannelMIDI(msg, portHint: "DAW")
+            }
+        }
+        stepLights = wanted
+    }
+
+    static let stepWhite: UInt8 = 3
+    static let holdOrange: UInt8 = 9
+    /// LED behaviour 9: pulse at 1/4 note.
+    static let stepPulse: UInt8 = 9
 
     /// Applies a pad-view change, whether the device reported it or the app requested it.
     private func enterDeviceMode(_ mode: APC64PadMode, requestedByHost: Bool) {
@@ -1399,6 +1445,7 @@ final class OverlayModel: ObservableObject {
     }
 
     private func syncTargetFromSequence() {
+        defer { refreshStepLights() }
         if let sequence, sequence.isFinished {
             target = Target(id: "none", instruction: "Done: \(sequence.title)")
             return

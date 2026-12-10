@@ -139,18 +139,14 @@ struct FaceplateView: View {
                 // Lights mirrored from the device: host-drawn Session LEDs and Custom-view project colours
                 DeviceLightsLayer(lights: model.deviceLights, faceplate: faceplate, scale: scale)
 
-                // Active hardware mode indicator (subtle green rim unless highlighted by tutor)
+                // Active hardware view (green fill; borders are reserved for controls to press)
                 if let modeID = model.hudDeviceInfo.modeControlID,
                    !primarySet.contains(modeID),
                    !holdSet.contains(modeID),
                    let modeControl = faceplate.control(for: modeID) {
                     let scaled = scaleRect(modeControl.rect, by: scale)
                     ControlOutlineShape(kind: modeControl.shape, scale: scale)
-                        .fill(modeGreen.opacity(0.14))
-                        .overlay(
-                            ControlOutlineShape(kind: modeControl.shape, scale: scale)
-                                .stroke(modeGreen.opacity(0.85), lineWidth: max(1.6, 1.4 * scale))
-                        )
+                        .fill(modeGreen.opacity(0.34))
                         .frame(width: scaled.width, height: scaled.height)
                         .position(x: scaled.midX, y: scaled.midY)
                 }
@@ -160,11 +156,7 @@ struct FaceplateView: View {
                     if let heldControl = faceplate.control(for: heldID) {
                         let scaled = scaleRect(heldControl.rect, by: scale)
                         ControlOutlineShape(kind: heldControl.shape, scale: scale)
-                            .fill(liveCyan.opacity(0.14))
-                            .overlay(
-                                ControlOutlineShape(kind: heldControl.shape, scale: scale)
-                                    .stroke(liveCyan, lineWidth: max(1.6, 1.5 * scale))
-                            )
+                            .fill(liveCyan.opacity(0.45))
                             .frame(width: scaled.width, height: scaled.height)
                             .position(x: scaled.midX, y: scaled.midY)
                     }
@@ -190,9 +182,11 @@ struct FaceplateView: View {
                 }
 
                 // Combo HOLD controls (orange outline + HOLD pill)
-                ForEach(model.activeHoldControls, id: \.self) { holdID in
+                let holdList = model.activeHoldControls
+                let numbered = holdList.count + primaryList.count > 1
+                ForEach(Array(holdList.enumerated()), id: \.element) { holdIdx, holdID in
                     if let control = faceplate.control(for: holdID) {
-                        holdHighlight(for: control, scale: scale, bounds: proxy.size)
+                        holdHighlight(for: control, scale: scale, bounds: proxy.size, order: numbered ? holdIdx + 1 : nil)
                     }
                 }
 
@@ -204,7 +198,7 @@ struct FaceplateView: View {
                             scale: scale,
                             bounds: proxy.size,
                             showPointer: true,
-                            order: primaryList.count > 1 ? idx + 1 : nil,
+                            order: numbered ? holdList.count + idx + 1 : nil,
                             expectedColorRaw: model.activeExpectedColor
                         )
                     }
@@ -263,12 +257,7 @@ struct FaceplateView: View {
         let badgeCenter = pointerCenter(for: scaled, side: control.pointerSide, badgeSize: badgeSize, gap: 3.0 * scale, bounds: bounds)
         ZStack {
             ControlOutlineShape(kind: control.shape, scale: scale)
-                .fill(modeGreen.opacity(0.45))
-                .overlay(
-                    ControlOutlineShape(kind: control.shape, scale: scale)
-                        .stroke(modeGreen, lineWidth: max(2.4, 2.2 * scale))
-                )
-                .shadow(color: modeGreen.opacity(0.85), radius: 6, x: 0, y: 0)
+                .fill(modeGreen.opacity(0.6))
                 .frame(width: scaled.width, height: scaled.height)
                 .position(x: scaled.midX, y: scaled.midY)
             Image(systemName: "checkmark")
@@ -283,9 +272,10 @@ struct FaceplateView: View {
     }
 
     @ViewBuilder
-    private func holdHighlight(for control: ControlGeometry, scale: CGFloat, bounds: CGSize) -> some View {
+    private func holdHighlight(for control: ControlGeometry, scale: CGFloat, bounds: CGSize, order: Int? = nil) -> some View {
         let scaled = scaleRect(control.rect, by: scale)
-        let badgeSize = CGSize(width: max(28, min(36, 26 * scale)), height: max(12, min(15, 11.5 * scale)))
+        let baseWidth = max(28, min(36, 26 * scale))
+        let badgeSize = CGSize(width: order == nil ? baseWidth : baseWidth * 1.35, height: max(12, min(15, 11.5 * scale)))
         let badgeCenter = pointerCenter(
             for: scaled,
             side: control.pointerSide,
@@ -305,7 +295,7 @@ struct FaceplateView: View {
                 .frame(width: scaled.width, height: scaled.height)
                 .position(x: scaled.midX, y: scaled.midY)
 
-            Text("HOLD")
+            Text(order.map { "\($0) HOLD" } ?? "HOLD")
                 .font(AppFonts.font(size: max(7.5, badgeSize.height * 0.62), weight: .black))
                 .foregroundStyle(.black)
                 .frame(width: badgeSize.width, height: badgeSize.height)
@@ -485,9 +475,10 @@ struct FaceplateView: View {
                 // Combo chips (e.g. HOLD SHIFT + PRESS QUANTIZE)
                 if let step = currentStep, (!step.hold.isEmpty || step.controls.count > 1) {
                     HStack(spacing: 4) {
-                        ForEach(step.hold, id: \.self) { id in
+                        let chipNumbered = step.hold.count + step.controls.count > 1
+                        ForEach(Array(step.hold.enumerated()), id: \.element) { holdIdx, id in
                             let name = model.activeCatalog.displayName(for: id) ?? id.uppercased()
-                            Text("HOLD \(name)")
+                            Text(chipNumbered ? "\(holdIdx + 1) HOLD \(name)" : "HOLD \(name)")
                                 .font(AppFonts.font(size: 8.5, weight: .bold))
                                 .foregroundStyle(.black)
                                 .padding(.horizontal, 5)
@@ -502,7 +493,7 @@ struct FaceplateView: View {
                         }
                         ForEach(Array(step.controls.prefix(2).enumerated()), id: \.element) { idx, id in
                             let name = model.activeCatalog.displayName(for: id) ?? id.uppercased()
-                            Text(step.controls.count > 1 ? "\(idx + 1) \(name)" : name)
+                            Text(chipNumbered ? "\(step.hold.count + idx + 1) \(name)" : name)
                                 .font(AppFonts.font(size: 8.5, weight: .bold))
                                 .foregroundStyle(.black)
                                 .padding(.horizontal, 5)
@@ -819,25 +810,15 @@ struct DeviceLightsLayer: View {
                     // dim LEDs stay saturated, as on the hardware.
                     let dimmed = Self.dimmed(light.rgb, by: 0.22 + 0.78 * amount)
                     if id.hasPrefix("pad:") {
-                        // Unlabelled pads glow solid and keep their bevel outline.
+                        // Unlabelled pads glow solid colour, with no border: borders mark controls to press.
                         ControlOutlineShape(kind: control.shape, scale: scale)
                             .fill(dimmed)
-                            .overlay(
-                                ControlOutlineShape(kind: control.shape, scale: scale)
-                                    .stroke(Color.white.opacity(0.28), lineWidth: max(1, 0.8 * scale))
-                            )
-                            .shadow(color: color.opacity(0.6 * amount), radius: 4 * scale * amount)
                             .frame(width: rect.width, height: rect.height)
                             .position(x: rect.midX, y: rect.midY)
                     } else {
-                        // Buttons keep their printed label readable: a faint tint, a lit rim and a glow.
+                        // Buttons get a colour fill light enough to keep the printed label readable.
                         ControlOutlineShape(kind: control.shape, scale: scale)
-                            .fill(color.opacity(0.05 + 0.13 * amount))
-                            .overlay(
-                                ControlOutlineShape(kind: control.shape, scale: scale)
-                                    .stroke(dimmed, lineWidth: max(1.6, 1.5 * scale))
-                            )
-                            .shadow(color: color.opacity(0.75 * amount), radius: 4 * scale * amount)
+                            .fill(color.opacity(0.12 + 0.38 * amount))
                             .frame(width: rect.width, height: rect.height)
                             .position(x: rect.midX, y: rect.midY)
                     }
