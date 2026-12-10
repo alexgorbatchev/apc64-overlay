@@ -379,16 +379,16 @@ struct FaceplateView: View {
         let activeControl = model.activeFaceplate.control(for: model.target.id)
         let isTargeted = !model.activePrimaryControls.isEmpty || !model.activeHoldControls.isEmpty
         let activeSequence = model.sequence
-        let currentStep = activeSequence?.currentStep
+        let currentStep = model.liveStep
 
         return VStack(alignment: .leading, spacing: 9) {
             // 1. Top row: Sequence/Control header + Close button (top-right of sidebar)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     if let seq = activeSequence {
-                        Text("STEP \(seq.currentIndex + 1)/\(seq.steps.count)")
+                        Text(seq.isFinished ? "DONE \(seq.steps.count)/\(seq.steps.count)" : "STEP \(seq.currentIndex + 1)/\(seq.steps.count)")
                             .font(AppFonts.font(size: 10, weight: .bold))
-                            .foregroundStyle(accentYellow)
+                            .foregroundStyle(seq.isFinished ? liveCyan : accentYellow)
                             .tracking(0.5)
                             .layoutPriority(1)
                     } else {

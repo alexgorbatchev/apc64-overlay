@@ -138,27 +138,34 @@ final class OverlayModel: ObservableObject {
         return matches.count == 1 ? matches[0].controlID : nil
     }
 
+    /// The step the user should act on; nil once every step of the drill is done, so the HUD
+    /// stops highlighting the last control.
+    var liveStep: SequenceStep? {
+        sequence?.isFinished == true ? nil : sequence?.currentStep
+    }
+
     var activeHoldControls: [String] {
-        sequence?.currentStep?.hold ?? []
+        liveStep?.hold ?? []
     }
 
     var activePrimaryControls: [String] {
-        if let step = sequence?.currentStep {
+        if let step = liveStep {
             return step.controls
         }
+        if sequence?.isFinished == true { return [] }
         return target.id == "none" ? [] : [target.id]
     }
 
     var activeExpectedColor: String? {
-        sequence?.currentStep?.expectedColor
+        liveStep?.expectedColor
     }
 
     var activeExpectedOled: String? {
-        sequence?.currentStep?.expectedOled
+        liveStep?.expectedOled
     }
 
     var activeExpectedText: String? {
-        sequence?.currentStep?.expectedText
+        liveStep?.expectedText
     }
 
     var sourceCount: Int { inputPorts.count }
@@ -753,7 +760,7 @@ final class OverlayModel: ObservableObject {
             }
             // In-key layouts repeat notes across rows, and the note cannot say which copy was
             // played; prefer the pad the current step asks for so the drill can advance.
-            let wanted = sequence?.currentStep?.controls ?? []
+            let wanted = liveStep?.controls ?? []
             return pads.first(where: { wanted.contains($0) }) ?? pads.first
         }
     }
@@ -1388,6 +1395,10 @@ final class OverlayModel: ObservableObject {
     }
 
     private func syncTargetFromSequence() {
+        if let sequence, sequence.isFinished {
+            target = Target(id: "none", instruction: "Done: \(sequence.title)")
+            return
+        }
         guard let step = sequence?.currentStep else {
             target = Target()
             return
