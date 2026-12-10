@@ -1,6 +1,15 @@
 # PadCoach
 
-Native macOS floating visual HUD and CoreMIDI/SysEx proxy for the Akai APC64 and the Novation Launchpad Pro [MK3], one device at a time. Designed for hands-free, voice-driven workflows alongside openDAW or standalone use—stays above other windows, is draggable and resizable, and exposes live controller telemetry and hardware control over a local Unix socket.
+A visual aid for learning a MIDI controller from a voice AI tutor. You talk with an LLM agent in a voice-to-voice session while your hands stay on the hardware; the agent drives PadCoach to show what it is explaining instead of describing it in prose.
+
+- **Show the control:** highlight the pad or button to press on a live picture of the device, with held keys such as Shift marked.
+- **Walk through a drill:** multi-step sequences that advance as you play them.
+- **Light the hardware:** set the controller's own LEDs so the cue is on the device too.
+- **Point at the screen:** arrows and boxes over the DAW or any other app, such as openDAW in a browser.
+- **Open the manual:** show the right page of the official user guide.
+- **Check what you did:** the agent reads back presses, notes, chords and mode changes to confirm each step.
+
+PadCoach supports the Akai APC64 and the Novation Launchpad Pro [MK3], one device at a time. It is a native macOS app: a floating HUD that stays above other windows, a CoreMIDI/SysEx proxy, and a CLI over a local Unix socket that any agent can call. Agents load the bundled [padcoach-tutor](.agents/skills/padcoach-tutor/SKILL.md) skill to learn the commands.
 
 | Akai APC64 | Novation Launchpad Pro [MK3] |
 |---|---|

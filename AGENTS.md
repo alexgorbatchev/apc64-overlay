@@ -1,6 +1,6 @@
 # PadCoach
 
-Native macOS floating HUD and CoreMIDI/SysEx proxy for the Akai APC64 and the Novation Launchpad Pro [MK3], one device at a time.
+Native macOS visual aid for voice-to-voice LLM tutoring on the Akai APC64 and the Novation Launchpad Pro [MK3], one device at a time: a floating HUD, CoreMIDI/SysEx proxy and CLI that the tutoring agent drives to show controls, drills, lights, screen pointers and manual pages.
 
 ## Build and checks
 
