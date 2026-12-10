@@ -396,6 +396,8 @@ struct FaceplateView: View {
         )
     }
 
+    @State private var showDiagnostics = false
+
     private var sidebar: some View {
         let activeControl = model.activeFaceplate.control(for: model.target.id)
         let isTargeted = !model.activePrimaryControls.isEmpty || !model.activeHoldControls.isEmpty
@@ -555,31 +557,32 @@ struct FaceplateView: View {
                             HStack(spacing: 5) {
                                 if step.completed {
                                     Image(systemName: "checkmark.circle.fill")
-                                        .font(AppFonts.font(size: 9))
+                                        .font(AppFonts.font(size: 10))
                                         .foregroundStyle(modeGreen)
-                                        .frame(width: 12)
+                                        .frame(width: 13)
                                 } else {
                                     Text("\(step.index)")
-                                        .font(AppFonts.font(size: 8.5, weight: .bold))
+                                        .font(AppFonts.font(size: 9.5, weight: .bold))
                                         .foregroundStyle(isCurrent ? .black : Color(white: 0.62))
-                                        .frame(width: 12, height: 12)
+                                        .frame(width: 13, height: 13)
                                         .background(
                                             isCurrent ? accentYellow : Color.white.opacity(0.08),
                                             in: Circle()
                                         )
                                 }
                                 Text(step.instruction)
-                                    .font(AppFonts.font(size: 9.5, weight: isCurrent ? .semibold : .regular))
+                                    .font(AppFonts.font(size: 10.5, weight: isCurrent ? .semibold : .regular))
                                     .foregroundStyle(
                                         step.completed
                                             ? Color(white: 0.52)
                                             : (isCurrent ? Color.white : Color(white: 0.68))
                                     )
                                     .strikethrough(step.completed, color: Color(white: 0.45))
-                                    .lineLimit(1)
+                                    .lineLimit(2)
                                     .truncationMode(.tail)
                             }
-                            .padding(.horizontal, 5)
+                            .padding(.leading, 0)
+                            .padding(.trailing, 5)
                             .padding(.vertical, 2.5)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(
@@ -591,9 +594,38 @@ struct FaceplateView: View {
                 }
             }
 
+            Spacer(minLength: 0)
+
             Divider().overlay(borderSubtle)
 
-            // 2. Live hardware & proxy state
+            // 2. Diagnostics strip: device state and live events, opened with a click
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { showDiagnostics.toggle() }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: showDiagnostics ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(Color(white: 0.6))
+                        .frame(width: 9)
+                    Text("DEVICE")
+                        .font(AppFonts.font(size: 9.5, weight: .bold))
+                        .foregroundStyle(Color(white: 0.66))
+                        .tracking(0.6)
+                    Text(model.hudDeviceInfo.modeName ?? "—")
+                        .font(AppFonts.font(size: 9.5, weight: .bold))
+                        .foregroundStyle(model.hudDeviceInfo.modeName != nil ? modeGreen : Color(white: 0.62))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(model.events.first.map { "#\($0.seq)" } ?? "QUIET")
+                        .font(AppFonts.font(size: 9, weight: .semibold))
+                        .foregroundStyle(Color(white: 0.6))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(showDiagnostics ? "Hide device state and live events" : "Show device state and live events")
+
+            if showDiagnostics {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 5) {
                     Text("DEVICE STATE")
@@ -698,10 +730,11 @@ struct FaceplateView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, minHeight: 90, maxHeight: 150, alignment: .topLeading)
                 .padding(7)
                 .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(borderSubtle, lineWidth: 1))
+            }
             }
 
             // 4. Compact footer: live connection dot + local App CPU/RAM
