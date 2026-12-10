@@ -392,9 +392,12 @@ final class ManualTests: XCTestCase {
         panel.keyDown(with: key)
         XCTAssertEqual(model.manualView?.page, 2)
 
-        panel.setFrame(CGRect(x: 200, y: 200, width: 500, height: 700), display: false)
+        // Frames stay inside the main screen so AppKit never moves them (CI displays are small).
+        let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1024, height: 740)
+        let saved = CGRect(x: screen.minX + 40, y: screen.minY + 40, width: 340, height: 520)
+        panel.setFrame(saved, display: false)
         NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: panel)
-        XCTAssertEqual(store.state.manualFrame?.rect, CGRect(x: 200, y: 200, width: 500, height: 700), "resizes and moves are saved")
+        XCTAssertEqual(store.state.manualFrame?.rect, saved, "resizes and moves are saved")
 
         // The header's close button closes the viewer as a user action; first clicks count.
         let hosting = try XCTUnwrap(panel.contentView as? ManualHostingView)
@@ -416,8 +419,8 @@ final class ManualTests: XCTestCase {
         // A saved frame is reused by a fresh viewer, re-fitted to the page with its top edge kept.
         let reopened = ManualPanelController(model: model, anchor: { hud })
         _ = model.handle("manual show 1")
-        let fittedHeight: CGFloat = (CGFloat(30) + CGFloat(500) * 842 / 595).rounded()
-        XCTAssertEqual(reopened.panel?.frame, CGRect(x: 200, y: 900 - fittedHeight, width: 500, height: fittedHeight))
+        let fittedHeight: CGFloat = (CGFloat(30) + saved.width * 842 / 595).rounded()
+        XCTAssertEqual(reopened.panel?.frame, CGRect(x: saved.minX, y: saved.maxY - fittedHeight, width: saved.width, height: fittedHeight))
         _ = model.handle("manual hide")
     }
 

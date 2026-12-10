@@ -23,6 +23,6 @@ jobs:
       - name: Tests and build
         timeout-minutes: 15
         run: just check
-      - name: Release bundle
+      - name: Release bundle (ad-hoc signed)
         timeout-minutes: 10
-        run: just release-archives 0.0.0-ci
+        run: just bundle 0.0.0-ci && just package 0.0.0-ci

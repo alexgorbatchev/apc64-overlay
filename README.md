@@ -25,7 +25,7 @@ Get the latest release (macOS 13 or later on Apple silicon):
 curl -fsSL https://raw.githubusercontent.com/alexgorbatchev/padcoach/main/install.sh | sh
 ```
 
-This puts `PadCoach.app` in `~/Applications` and links the `padcoach` command into `~/.local/bin`. Run the same command again to update; set `PADCOACH_VERSION=0.1.0` to pin a release, or `PADCOACH_APP_DIR` / `PADCOACH_BIN_DIR` to install elsewhere. Archives are also on the [releases page](https://github.com/alexgorbatchev/padcoach/releases/latest); they are ad-hoc signed, so a copy downloaded in a browser needs `xattr -dr com.apple.quarantine PadCoach.app` before macOS will open it.
+This puts `PadCoach.app` in `~/Applications` and links the `padcoach` command into `~/.local/bin`. Run the same command again to update; set `PADCOACH_VERSION=0.1.0` to pin a release, or `PADCOACH_APP_DIR` / `PADCOACH_BIN_DIR` to install elsewhere. Releases are signed with a Developer ID and notarized by Apple, so the archive on the [releases page](https://github.com/alexgorbatchev/padcoach/releases/latest) also opens normally when downloaded in a browser.
 
 Start the HUD with `open -a PadCoach` (or `padcoach` in a terminal), then let your agent drive it; `padcoach --version` prints the installed version.
 

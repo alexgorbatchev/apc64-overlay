@@ -7,7 +7,7 @@ Native macOS visual aid for voice-to-voice LLM tutoring on the Akai APC64 and th
 - `just check`: runs `swift test` and `swift build`; required before committing code changes.
 - `just test`: runs unit, protocol, proxy, and Unix-socket streaming tests (`Swift 5.9+`, macOS 13+).
 - `just run`: builds and launches `.build/debug/padcoach` (pass `--passive` when Ableton Live or Bitwig owns the APC64 `DAW` port).
-- **Releases:** push a `v<semver>` tag on `main`; the Release workflow runs `just check`, builds the ad-hoc signed `PadCoach.app` with `just release-archives <version>`, and publishes `PadCoach_darwin_arm64.tar.gz` plus `checksums.txt`. Keep those asset names fixed: `install.sh` fetches them from the latest release. Rewrite the generated notes as a `## Summary` after publishing.
+- **Releases:** run `just release <semver>` on a Mac with the Developer ID key and the `AppleNotarization` notarytool profile, from a clean `main` that matches `origin/main`. It runs `just check`, signs `PadCoach.app` with the hardened runtime, notarizes and staples it, verifies the archive with Gatekeeper, then tags and publishes `PadCoach_darwin_arm64.tar.gz` plus `checksums.txt`. CI cannot notarize, so never publish releases from GitHub Actions. Keep the asset names fixed: `install.sh` fetches them from the latest release. Rewrite the generated notes as a `## Summary` after publishing.
 - **UI snapshots:** macOS Screen Recording blocks live desktop capture in headless sessions. Render deterministic 2× Retina HUD snapshots via `env PADCOACH_SNAPSHOT_DIR="$PWD/.state/screenshots/<label>" swift test` and keep temporary artifacts under `.state/` (git-ignored).
 
 ## Code layout
