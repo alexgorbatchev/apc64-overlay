@@ -386,6 +386,19 @@ final class ManualTests: XCTestCase {
         XCTAssertEqual((proposed.height - ManualPanelController.headerHeight) / proposed.width, 842 / 595, accuracy: 0.01, "live resizes are aspect-locked")
         XCTAssertEqual((panel.frame.height - ManualPanelController.headerHeight) / panel.frame.width, 842 / 595, accuracy: 0.01, "opens aspect-locked")
 
+        // A drag of the right edge: the mouse only moves right, so AppKit keeps proposing the
+        // starting height. The width must grow steadily instead of flipping between edges.
+        controller.windowWillStartLiveResize(Notification(name: NSWindow.willStartLiveResizeNotification, object: panel))
+        let dragStart = panel.frame
+        var widths: [CGFloat] = []
+        for step in 1...6 {
+            let size = controller.windowWillResize(panel, to: NSSize(width: dragStart.width + CGFloat(step) * 20, height: dragStart.height))
+            panel.setFrame(NSRect(origin: panel.frame.origin, size: size), display: false)
+            widths.append(size.width)
+        }
+        controller.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification, object: panel))
+        XCTAssertEqual(widths, (1...6).map { (dragStart.width + CGFloat($0) * 20).rounded() }, "no oscillation while dragging")
+
         panel.onTurn(1)
         XCTAssertEqual(model.manualView?.page, 3)
         let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "h", charactersIgnoringModifiers: "h", isARepeat: false, keyCode: 4))

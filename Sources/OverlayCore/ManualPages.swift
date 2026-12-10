@@ -554,19 +554,55 @@ public final class ManualPanelController: NSObject, NSWindowDelegate {
         return CGSize(width: w, height: (headerHeight + w * page.height / page.width).rounded())
     }
 
-    /// Aspect-locked size for a live resize from `current` toward `proposed`: whichever edge
-    /// the user is dragging further drives the other.
-    public static func constrainedResize(from current: CGSize, to proposed: CGSize, page: CGSize) -> CGSize {
-        let dw = abs(proposed.width - current.width)
-        let dh = abs(proposed.height - current.height) * page.width / page.height
-        if dw >= dh {
-            return fitted(width: proposed.width, page: page)
-        }
-        return fitted(width: (proposed.height - headerHeight) * page.width / page.height, page: page)
+    public enum ResizeAxis { case width, height }
+
+    /// The edge a resize from `start` toward `proposed` is driven by, or nil before the pointer
+    /// has moved enough to tell.
+    public static func resizeAxis(from start: CGSize, to proposed: CGSize, page: CGSize) -> ResizeAxis? {
+        let dw = abs(proposed.width - start.width)
+        let dh = abs(proposed.height - start.height) * page.width / page.height
+        guard max(dw, dh) >= 2 else { return nil }
+        return dw >= dh ? .width : .height
     }
 
+    /// Aspect-locked size for `proposed`, with `axis` driving the other edge.
+    public static func constrained(_ proposed: CGSize, page: CGSize, axis: ResizeAxis) -> CGSize {
+        switch axis {
+        case .width: return fitted(width: proposed.width, page: page)
+        case .height: return fitted(width: (proposed.height - headerHeight) * page.width / page.height, page: page)
+        }
+    }
+
+    /// Aspect-locked size for a single resize from `current` toward `proposed`: whichever edge
+    /// moved further drives the other.
+    public static func constrainedResize(from current: CGSize, to proposed: CGSize, page: CGSize) -> CGSize {
+        constrained(proposed, page: page, axis: resizeAxis(from: current, to: proposed, page: page) ?? .width)
+    }
+
+    private var liveResizeStart: CGSize?
+    private var liveResizeAxis: ResizeAxis?
+
     public func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
-        Self.constrainedResize(from: sender.frame.size, to: frameSize, page: pageSize)
+        guard let start = liveResizeStart else {
+            return Self.constrainedResize(from: sender.frame.size, to: frameSize, page: pageSize)
+        }
+        // Pick the driving edge once per drag, measured from where the drag began. Measuring
+        // from the last constrained size made the correction itself look like a drag of the
+        // other edge, so the window flipped between the two on every event.
+        if liveResizeAxis == nil {
+            liveResizeAxis = Self.resizeAxis(from: start, to: frameSize, page: pageSize)
+        }
+        return Self.constrained(frameSize, page: pageSize, axis: liveResizeAxis ?? .width)
+    }
+
+    public func windowWillStartLiveResize(_ notification: Notification) {
+        liveResizeStart = (notification.object as? NSWindow)?.frame.size ?? panel?.frame.size
+        liveResizeAxis = nil
+    }
+
+    public func windowDidEndLiveResize(_ notification: Notification) {
+        liveResizeStart = nil
+        liveResizeAxis = nil
     }
 
     /// First-time frame: left of the HUD on the HUD's screen, top-aligned with it, or the
