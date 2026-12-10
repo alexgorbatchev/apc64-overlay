@@ -77,9 +77,9 @@ struct FaceplateView: View {
                    let previewLines = oledDisplayPreviewLines, !previewLines.isEmpty {
                     let scaled = scaleRect(oledControl.rect, by: scale)
                     VStack(spacing: 1) {
-                        ForEach(Array(previewLines.prefix(2).enumerated()), id: \.offset) { _, line in
+                        ForEach(Array(previewLines.prefix(3).enumerated()), id: \.offset) { _, line in
                             Text(line)
-                                .font(AppFonts.font(size: max(5.5, 4.6 * scale), weight: .bold))
+                                .font(AppFonts.font(size: max(5.0, (previewLines.count > 2 ? 3.6 : 4.6) * scale), weight: .bold))
                                 .foregroundStyle(oledPhosphor)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.55)
@@ -215,8 +215,9 @@ struct FaceplateView: View {
         if let expected = model.activeExpectedOled, !expected.isEmpty {
             return expected.split(separator: "\n").map(String.init)
         }
-        if !model.oledLines.isEmpty {
-            return model.oledLines.sorted(by: { $0.key < $1.key }).map(\.value)
+        if let lastRow = model.oledLines.keys.max() {
+            // Keep each line on its own row: a blank line 2 must not pull line 3 up.
+            return (0...lastRow).map { model.oledLines[$0] ?? "" }
         }
         return nil
     }

@@ -73,6 +73,8 @@ Never guess whether the user pressed the right control—verify from live teleme
 
 ## Hardware limits and guarded SysEx edits
 
+- **OLED sleep:** after about a minute without input the OLED shows the AKAI logo; one pad press brings back your text, so do not rewrite it.
+- **Silent pads:** if pad presses produce no events on any port and `currentMode` is `unknown`, cue NOTE (or SESSION) on the HUD; the press reports the view and pads send again.
 - **Firmware 1.2.1.6 blind spots:** Step Sequencer patterns and saved steps, Note/Chord scale/root/octave configuration, and device-owned pad LEDs outside Session view are not exposed over MIDI or SysEx. Do not claim to inspect them or expect auto-advance on them; confirm those verbally with the user.
 - **Guarded writes only:** always prefer `global-set`, `project-pad`, and `project-strip` over raw `write-global`/`write-project`. Guarded commands read the live block, save a timestamped binary backup under `~/Library/Application Support/PadCoach/backups/`, patch only requested fields while preserving unknown/reserved bytes, verify read-back byte-for-byte, and auto-rollback on mismatch or timeout.
 - **User confirmation:** ask before modifying global settings (`global-set`) or persistent project slots `1..24`, and run `padcoach backup --all` before bulk project edits. Slot `0` is the live edit buffer.

@@ -18,6 +18,18 @@ Native macOS visual aid for voice-to-voice LLM tutoring on the Akai APC64 and th
 - `Sources/PadCoach`: the executable (model, commands, HUD view, CLI, app delegate).
 - Build support for another controller as its own device module on top of `OverlayCore`. Before adding device code, check whether `OverlayCore` already provides the primitive; extend it there when the behaviour is not device-specific instead of duplicating it in a device module.
 
+## APC64 hardware facts
+
+Verified on a real APC64 (firmware 1.2.1.6) unless marked otherwise. Record new hardware findings here when they are confirmed.
+
+- **Device Mode must be Ableton Live.** In Standalone (Global menu row 3, pad 2) the device accepts the 0x1C takeover silently but disables Session view, ignores host LEDs, OLED and view requests, and its buttons send nothing. Bitwig's start-up order (0x1B, 0x19, identity, then 0x1C after the reply) does not change this. Switch: hold SHIFT, press CUSTOM, then row 3 pad 1. Global Settings byte 20 holds the mode (0 Live, 1 Standalone); the user guide (pp. 12, 19) agrees.
+- **Pad-mode values (0x19)** follow the order in Ableton's APC64 script: 0 Session, 1 Overview, 2 Note, 3 Chord, 4 Note Config, 5 Drum, 6 Step Seq, 7 Step Seq Config, 8 Project, 9 Custom, 10 Global. Pressing NOTE again toggles Note ↔ Note Config. The device reports views the user picks but not views the host requests.
+- **OLED:** three text lines (rows 0–2, up to 14 characters each). After about a minute without input, the display sleeps to the AKAI logo; a pad press wakes it with the host text intact, so do not resend text to fix the logo.
+- **Note view layout is not readable over MIDI** (root, scale, octave, in-key layout). Pads send notes on the Notes port; map them with `calibrate`. A non-linear calibration result means an in-key scale layout.
+- **Note-on in Note view goes to the Notes port, which openDAW reads**; the app only takes the DAW port.
+- **References:** Ableton's decompiled APC64 remote script (`gluon/AbletonLive12_MIDIRemoteScripts`, `APC64/`) and `esazhin/apc64-control` (`PROTOCOL-SPEC.md`, `NOTES-daw-mode.md`) are reliable. `DanimanX/FreeAPC64` and `DanimanX/ReplicantSynthDesktop` contradict verified behaviour (wrong mode IDs and settings offsets) and were never run on hardware; use them only as leads.
+- **Running the app from an agent shell:** start `.build/debug/padcoach` as a harness-tracked background command. A `&` job inside a one-off shell is killed when that shell exits.
+
 ## Tutor agent skill
 
 - Load [padcoach-tutor](.agents/skills/padcoach-tutor/SKILL.md) whenever operating `padcoach` to tutor, coach, or guide a user on an Akai APC64 or a Launchpad Pro MK3.
