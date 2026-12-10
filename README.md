@@ -2,6 +2,12 @@
 
 Native macOS floating visual HUD and CoreMIDI/SysEx proxy for the Akai APC64 and the Novation Launchpad Pro [MK3], one device at a time. Designed for hands-free, voice-driven workflows alongside openDAW or standalone use—stays above other windows, is draggable and resizable, and exposes live controller telemetry and hardware control over a local Unix socket.
 
+| Akai APC64 | Novation Launchpad Pro [MK3] |
+|---|---|
+| ![APC64 HUD: a Step Sequencer drill on its Hold Shift + Quantize step, with lit pads and a touch strip](docs/images/apc64-hud.png) | ![Launchpad Pro MK3 HUD: a Programmer-mode drill on a Hold Shift + pad step, with lit and pulsing pads](docs/images/launchpad-hud.png) |
+
+Regenerate these with `just readme-images` after HUD changes.
+
 ## Quick reference
 
 | Section | Use |
@@ -137,4 +143,4 @@ The protocol follows Novation's Programmer's Reference. Not yet confirmed on har
 - [Launchpad Pro [MK3] Programmer's Reference](https://fael-downloads-prod.focusrite.com/customer/prod/s3fs-public/downloads/LPP3_prog_ref_guide_200415.pdf) — modes, layouts, control indices, LED messages; [User Guide](https://fael-downloads-prod.focusrite.com/customer/prod/s3fs-public/downloads/Launchpad%20Pro%20User%20Guide.pdf) p11 for the top view.
 - [apc64-control protocol specification](https://github.com/esazhin/apc64-control/blob/main/PROTOCOL-SPEC.md) — DAW-mode handshake, surface mappings, LED/OLED control, and 7-bit packed Project/Global SysEx layouts.
 
-No manual PDF, personal logs, screenshots, serials, or machine-specific paths are stored in this repository.
+No manual PDF, personal logs, desktop or device screenshots, serials, or machine-specific paths are stored in this repository; the HUD images above are rendered from simulated state.

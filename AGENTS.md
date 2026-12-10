@@ -25,5 +25,5 @@ Native macOS floating HUD and CoreMIDI/SysEx proxy for the Akai APC64 and the No
 
 ## Repository hygiene
 
-- Never commit manual PDFs, personal logs, screenshots, device serials, or machine-specific paths.
+- Never commit manual PDFs, personal logs, desktop or device screenshots, device serials, or machine-specific paths. The only committed images are the README renders in `docs/images/`, produced by `just readme-images` from simulated state; regenerate them there instead of adding captures.
 - Keep test artifacts and temporary Unix sockets out of `~/Library/Application Support/APC64Overlay/`; pass temporary `runtimeDirectory` and `backupsDirectory` overrides in unit tests.
