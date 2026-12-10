@@ -3,7 +3,7 @@ import CryptoKit
 import PDFKit
 import SwiftUI
 import XCTest
-@testable import APC64Overlay
+@testable import PadCoach
 @testable import APC64Kit
 @testable import OverlayCore
 
@@ -312,9 +312,9 @@ final class ManualTests: XCTestCase {
 
     func testStateStoreUsesXDGStateHomeAndSurvivesBadFiles() throws {
         let home = URL(fileURLWithPath: "/Users/someone")
-        XCTAssertEqual(UIStateStore.defaultURL(environment: [:], home: home).path, "/Users/someone/.local/state/apc64-overlay/ui-state.json")
-        XCTAssertEqual(UIStateStore.defaultURL(environment: ["XDG_STATE_HOME": "/srv/state"], home: home).path, "/srv/state/apc64-overlay/ui-state.json")
-        XCTAssertEqual(UIStateStore.defaultURL(environment: ["XDG_STATE_HOME": "relative"], home: home).path, "/Users/someone/.local/state/apc64-overlay/ui-state.json", "relative values are ignored per the spec")
+        XCTAssertEqual(UIStateStore.defaultURL(environment: [:], home: home).path, "/Users/someone/.local/state/padcoach/ui-state.json")
+        XCTAssertEqual(UIStateStore.defaultURL(environment: ["XDG_STATE_HOME": "/srv/state"], home: home).path, "/srv/state/padcoach/ui-state.json")
+        XCTAssertEqual(UIStateStore.defaultURL(environment: ["XDG_STATE_HOME": "relative"], home: home).path, "/Users/someone/.local/state/padcoach/ui-state.json", "relative values are ignored per the spec")
 
         let url = tempDirectory().appendingPathComponent("ui-state.json")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -422,7 +422,7 @@ final class ManualTests: XCTestCase {
     }
 
     func testRenderManualViewerSnapshotWhenRequested() throws {
-        guard let dir = ProcessInfo.processInfo.environment["APC64_SNAPSHOT_DIR"], !dir.isEmpty else { return }
+        guard let dir = ProcessInfo.processInfo.environment["PADCOACH_SNAPSHOT_DIR"], !dir.isEmpty else { return }
         _ = NSApplication.shared
         let model = try makeModel()
         _ = model.handle(#"manual show 2 --find "STEP SEQ" --text "Press STEP SEQ to enter Step Sequencer mode""#)

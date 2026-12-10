@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
-@testable import APC64Overlay
+@testable import PadCoach
 @testable import APC64Kit
 @testable import OverlayCore
 
@@ -500,7 +500,7 @@ final class ScreenPointerTests: XCTestCase {
     }
 
     func testRenderScreenPointerSnapshotWhenRequested() throws {
-        guard let dir = ProcessInfo.processInfo.environment["APC64_SNAPSHOT_DIR"], !dir.isEmpty else {
+        guard let dir = ProcessInfo.processInfo.environment["PADCOACH_SNAPSHOT_DIR"], !dir.isEmpty else {
             return
         }
         _ = NSApplication.shared

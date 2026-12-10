@@ -2,10 +2,10 @@
 import PackageDescription
 
 let package = Package(
-    name: "APC64Overlay",
+    name: "PadCoach",
     platforms: [.macOS(.v13)],
     products: [
-        .executable(name: "apc64-overlay", targets: ["APC64Overlay"]),
+        .executable(name: "padcoach", targets: ["PadCoach"]),
     ],
     targets: [
         // Device-neutral building blocks: CLI socket plumbing, MIDI framing and ports, guided
@@ -24,12 +24,12 @@ let package = Package(
             dependencies: ["OverlayCore"]
         ),
         .executableTarget(
-            name: "APC64Overlay",
+            name: "PadCoach",
             dependencies: ["OverlayCore", "APC64Kit", "LaunchpadKit"]
         ),
         .testTarget(
-            name: "APC64OverlayTests",
-            dependencies: ["APC64Overlay", "OverlayCore", "APC64Kit", "LaunchpadKit"]
+            name: "PadCoachTests",
+            dependencies: ["PadCoach", "OverlayCore", "APC64Kit", "LaunchpadKit"]
         ),
     ]
 )

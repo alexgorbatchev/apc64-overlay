@@ -82,8 +82,8 @@ struct CLI {
 
     static func printUsage() {
         print("""
-        usage: apc64-overlay [--passive]
-               apc64-overlay <command> [args...]
+        usage: padcoach [--passive]
+               padcoach <command> [args...]
 
         Devices (one at a time; control IDs, colours and device commands follow the active one):
           device                                 List devices, connection and the active one

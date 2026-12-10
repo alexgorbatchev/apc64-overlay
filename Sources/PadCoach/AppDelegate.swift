@@ -34,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "APC64 Overlay"
+        window.title = "PadCoach"
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false

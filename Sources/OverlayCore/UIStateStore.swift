@@ -44,7 +44,7 @@ public struct UIState: Codable, Equatable {
 }
 
 /// Persists `UIState` as JSON under the XDG state directory
-/// (`$XDG_STATE_HOME/apc64-overlay/ui-state.json`, default `~/.local/state`).
+/// (`$XDG_STATE_HOME/padcoach/ui-state.json`, default `~/.local/state`).
 /// A store without a URL keeps state in memory only (tests, previews).
 @MainActor
 public final class UIStateStore {
@@ -70,7 +70,7 @@ public final class UIStateStore {
         } else {
             base = home.appendingPathComponent(".local/state", isDirectory: true)
         }
-        return base.appendingPathComponent("apc64-overlay/ui-state.json")
+        return base.appendingPathComponent("padcoach/ui-state.json")
     }
 
     public func update(_ mutate: (inout UIState) -> Void) {
@@ -89,7 +89,7 @@ public final class UIStateStore {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try encoder.encode(state).write(to: url, options: .atomic)
         } catch {
-            fputs("apc64-overlay: cannot save UI state to \(url.path): \(error.localizedDescription)\n", stderr)
+            fputs("padcoach: cannot save UI state to \(url.path): \(error.localizedDescription)\n", stderr)
         }
     }
 }

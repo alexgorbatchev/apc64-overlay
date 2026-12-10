@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import APC64Kit
-@testable import APC64Overlay
+@testable import PadCoach
 @testable import LaunchpadKit
 @testable import OverlayCore
 
@@ -289,7 +289,7 @@ final class LaunchpadDriverTests: XCTestCase {
     }
 
     func testRenderLaunchpadHUDSnapshotsWhenRequested() throws {
-        guard let dir = ProcessInfo.processInfo.environment["APC64_SNAPSHOT_DIR"], !dir.isEmpty else { return }
+        guard let dir = ProcessInfo.processInfo.environment["PADCOACH_SNAPSHOT_DIR"], !dir.isEmpty else { return }
         _ = NSApplication.shared
         let outputURL = URL(fileURLWithPath: dir, isDirectory: true)
         try FileManager.default.createDirectory(at: outputURL, withIntermediateDirectories: true)

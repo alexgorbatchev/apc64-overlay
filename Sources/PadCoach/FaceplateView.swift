@@ -435,8 +435,8 @@ struct FaceplateView: View {
                             .overlay(RoundedRectangle(cornerRadius: 5).stroke(borderSubtle, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
-                    .help("Quit APC64 Overlay")
-                    .accessibilityLabel("Quit APC64 Overlay")
+                    .help("Quit PadCoach")
+                    .accessibilityLabel("Quit PadCoach")
                 }
 
                 Text(currentStep?.instruction ?? model.target.instruction)

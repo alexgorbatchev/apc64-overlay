@@ -1,6 +1,6 @@
-# APC64 Overlay CLI Contract and State Schema
+# PadCoach CLI Contract and State Schema
 
-Reference for non-obvious control IDs, JSON fields, LED parameters, and guarded SysEx flags not expanded in `apc64-overlay --help`.
+Reference for non-obvious control IDs, JSON fields, LED parameters, and guarded SysEx flags not expanded in `padcoach --help`.
 
 ## Control IDs (128 controls)
 
@@ -17,7 +17,7 @@ Invalid control IDs fail with `error:` and exit code `2`.
 
 ## `state` JSON fields
 
-Key top-level fields returned by `apc64-overlay state` (alias `status`). With the Launchpad active, APC64-only fields (`dawModeActive`, `stripValues`, `oledLines`, `serial`, `globalSettings`) are absent:
+Key top-level fields returned by `padcoach state` (alias `status`). With the Launchpad active, APC64-only fields (`dawModeActive`, `stripValues`, `oledLines`, `serial`, `globalSettings`) are absent:
 
 | Field | Type / Values | Meaning |
 |---|---|---|
@@ -53,10 +53,10 @@ Key top-level fields returned by `apc64-overlay state` (alias `status`). With th
 
 ## User guide
 
-- **Storage:** the guide is cached at `~/Library/Application Support/APC64Overlay/manual/`, and `manual image` writes `renders/page-<n>.png` there unless `--out` is given. `manual status` reports `installed`, `pages`, `path`, and `showing` (the open page).
+- **Storage:** the guide is cached at `~/Library/Application Support/PadCoach/manual/`, and `manual image` writes `renders/page-<n>.png` there unless `--out` is given. `manual status` reports `installed`, `pages`, `path`, and `showing` (the open page).
 - **Output:** `manual search` and `manual text` print plain text, not JSON. `search` prints `no matches for "<query>"` when nothing matches, and `--limit` defaults to 10 pages.
 - **Highlights:** `--find` resolves on the requested page only, and repeated `--find`/`--box` flags combine. Boxes outside the page fail.
-- **Viewer state:** window frames, the open page, and whether the viewer is open persist in `$XDG_STATE_HOME/apc64-overlay/ui-state.json` (default `~/.local/state`), alongside the HUD frame. `clear` and `manual hide` close the viewer without raising `manual-closed`; a failed HUD download raises `manual-error` with the reason in `message`.
+- **Viewer state:** window frames, the open page, and whether the viewer is open persist in `$XDG_STATE_HOME/padcoach/ui-state.json` (default `~/.local/state`), alongside the HUD frame. `clear` and `manual hide` close the viewer without raising `manual-closed`; a failed HUD download raises `manual-error` with the reason in `message`.
 
 ## LEDs, OLED, and touch-strip parameters
 

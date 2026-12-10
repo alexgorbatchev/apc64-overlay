@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
-@testable import APC64Overlay
+@testable import PadCoach
 @testable import APC64Kit
 @testable import OverlayCore
 
@@ -24,7 +24,7 @@ final class MockAPC64Transport: APC64Transport {
     }
 }
 
-final class APC64OverlayTests: XCTestCase {
+final class PadCoachTests: XCTestCase {
     func testNeutralDefaultAndAllVisibleControlIDsValidate() {
         XCTAssertEqual(Target().id, "none")
         XCTAssertTrue(ControlID.valid("step-seq"))
@@ -580,7 +580,7 @@ final class APC64OverlayTests: XCTestCase {
 
     @MainActor
     func testRenderVisualSnapshotsWhenRequested() throws {
-        guard let dir = ProcessInfo.processInfo.environment["APC64_SNAPSHOT_DIR"], !dir.isEmpty else {
+        guard let dir = ProcessInfo.processInfo.environment["PADCOACH_SNAPSHOT_DIR"], !dir.isEmpty else {
             return
         }
         let outputURL = URL(fileURLWithPath: dir, isDirectory: true)
