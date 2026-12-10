@@ -47,7 +47,7 @@ just setup
 just run
 ```
 
-By default, the app claims APC64 DAW host mode when an APC64 connects (compatible with openDAW, which uses Web MIDI note/CC ports) and cleanly sends DAW-mode-off on quit, `SIGINT`, `SIGTERM`, or `release`. Pass `--passive` to launch in observe-only mode alongside Ableton Live or Bitwig:
+By default, the app claims APC64 DAW host mode when an APC64 connects (compatible with openDAW, which uses Web MIDI note/CC ports) and cleanly sends DAW-mode-off on quit, `SIGINT`, `SIGTERM`, or `release`. The APC64 must have its Device Mode set to Ableton Live: in Standalone it ignores host control, so the app reports `standalone` ownership, shows the switch on the HUD (hold SHIFT, press CUSTOM, then the leftmost lit pad in row 3) and takes over once the device switches. Pass `--passive` to launch in observe-only mode alongside Ableton Live or Bitwig:
 
 ```sh
 .build/debug/padcoach --passive
@@ -132,7 +132,7 @@ padcoach raw-midi <1..3 hex bytes>
 padcoach raw-sysex <F0 ... F7 hex bytes>
 ```
 
-Invalid control IDs and malformed commands return explicit `error:` responses. `state` (and `status`) returns connected ports, ownership mode (`daw-host`, `passive`, `offline`), live pad mode, firmware/serial identity, held controls, live held MIDI notes with recognized chord (`currentChord`) and recent chord trail (`chordTrail`), Note-view calibration status, live touch-strip positions, OLED text cache, active HUD target, and recent decoded events. Control IDs cover all 128 hardware controls (`pad:1,1`–`pad:8,8` with negative indices `-1` to `-8` supported from the bottom or right, e.g. `pad:-3,4` resolves to `pad:6,4`, `session`, `note`, `chord`, `step-seq`, `project`, `custom`, `play`, `stop`, `record`, `scene:1`–`scene:8`, `strip:left:1`–`4`, `strip:right:1`–`4`, `track:1`–`8`, `track-control:1`–`8`, left-column function/mode buttons, `left`/`right`/`up`/`down`, `oled`, `encoder`, and `none`).
+Invalid control IDs and malformed commands return explicit `error:` responses. `state` (and `status`) returns connected ports, ownership mode (`daw-host`, `passive`, `standalone`, `offline`), live pad mode, firmware/serial identity, held controls, live held MIDI notes with recognized chord (`currentChord`) and recent chord trail (`chordTrail`), Note-view calibration status, live touch-strip positions, OLED text cache, active HUD target, and recent decoded events. Control IDs cover all 128 hardware controls (`pad:1,1`–`pad:8,8` with negative indices `-1` to `-8` supported from the bottom or right, e.g. `pad:-3,4` resolves to `pad:6,4`, `session`, `note`, `chord`, `step-seq`, `project`, `custom`, `play`, `stop`, `record`, `scene:1`–`scene:8`, `strip:left:1`–`4`, `strip:right:1`–`4`, `track:1`–`8`, `track-control:1`–`8`, left-column function/mode buttons, `left`/`right`/`up`/`down`, `oled`, `encoder`, and `none`).
 
 ## Launchpad Pro MK3
 

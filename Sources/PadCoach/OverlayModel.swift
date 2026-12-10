@@ -173,6 +173,8 @@ final class OverlayModel: ObservableObject {
     private var midi: MIDIObserver?
     var transport: APC64Transport?
     var sysexTimeoutSeconds: Double = 1.5
+    var standalonePollSeconds: Double = 2
+    private var standalonePoll: Task<Void, Never>?
 
     private var nextSeq = 1
     private var streamSubscribers: [SocketStreamClient] = []
@@ -260,6 +262,7 @@ final class OverlayModel: ObservableObject {
         outputPorts = destinations
 
         if !isConnected {
+            stopStandalonePolling()
             ownership = .offline
             heldControls.removeAll()
             forgetDeviceViewState()
@@ -289,15 +292,82 @@ final class OverlayModel: ObservableObject {
         if ok {
             ownership = .activeDAW
             _ = transport.sendSysEx(APC64Protocol.identityRequest, portHint: "DAW")
+            // A Standalone device accepts the claim silently; its Global Settings reply says so.
+            _ = transport.sendSysEx(APC64Protocol.globalSettingsReadRequest(), portHint: "DAW")
             appendEvent(source: "Proxy", kind: "ownership", controlId: nil, channel: nil, note: nil, controller: nil, value: nil, mode: nil, message: "Claimed DAW host mode")
         }
         return ok
+    }
+
+    static let standaloneGuideTitle = "Switch the APC64 to Ableton Live mode"
+    static let standaloneGuideInstruction = "Hold SHIFT and press CUSTOM to open the Global menu, then press the leftmost lit pad in row 3 (Device Mode: Ableton Live)"
+    static let standaloneError = "the APC64 is in Standalone mode and ignores host control; switch Device Mode to Ableton Live (hold SHIFT, press CUSTOM, then the leftmost lit pad in row 3)"
+
+    /// Reacts to the device's Device Mode: a claimed APC64 in Standalone shows the switch on the
+    /// HUD and is polled until it reads Ableton Live, then claimed again.
+    private func applyDeviceModeSetting(_ settings: APC64GlobalSettings) {
+        guard activeDevice == .apc64, isConnected else { return }
+        let standalone = settings.deviceMode != 0
+        if standalone, ownership == .activeDAW {
+            ownership = .standalone
+            forgetDeviceViewState()
+            deviceMode = nil
+            appendEvent(source: "Proxy", kind: "ownership", controlId: nil, channel: nil, note: nil, controller: nil, value: nil, mode: nil, message: "APC64 is in Standalone mode; waiting for Ableton Live mode")
+            showStandaloneGuide()
+            startStandalonePolling()
+        } else if !standalone, ownership == .standalone {
+            stopStandalonePolling()
+            if sequence?.title == Self.standaloneGuideTitle {
+                sequence = nil
+                syncTargetFromSequence()
+            }
+            claimDAWMode()
+        }
+    }
+
+    private func showStandaloneGuide() {
+        let step = SequenceStep(
+            index: 1,
+            instruction: Self.standaloneGuideInstruction,
+            action: "press",
+            hold: ["shift"],
+            controls: ["custom", "pad:3,1"],
+            expectedColor: nil,
+            expectedOled: nil,
+            expectedText: nil,
+            completed: false,
+            observed: false
+        )
+        sequence = TutorSequence(title: Self.standaloneGuideTitle, autoAdvance: false, currentIndex: 0, steps: [step])
+        syncTargetFromSequence()
+    }
+
+    private func startStandalonePolling() {
+        standalonePoll?.cancel()
+        standalonePoll = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64((self?.standalonePollSeconds ?? 2) * 1_000_000_000))
+                guard let self, !Task.isCancelled, self.ownership == .standalone else { return }
+                _ = self.transport?.sendSysEx(APC64Protocol.globalSettingsReadRequest(), portHint: "DAW")
+            }
+        }
+    }
+
+    private func stopStandalonePolling() {
+        standalonePoll?.cancel()
+        standalonePoll = nil
+    }
+
+    /// Hardware output does nothing on a Standalone APC64, so commands say why instead of `ok`.
+    private var standaloneBlock: Response? {
+        ownership == .standalone ? .error(Self.standaloneError) : nil
     }
 
     @discardableResult
     func releaseDAWMode() -> Bool {
         guard let transport else { return false }
         let ok = transport.sendSysEx(APC64Protocol.dawModeDisable, portHint: "DAW")
+        stopStandalonePolling()
         ownership = isConnected ? .passive : .offline
         heldControls.removeAll()
         forgetDeviceViewState()
@@ -407,7 +477,10 @@ final class OverlayModel: ObservableObject {
             let waiters = globalWaiters
             globalWaiters.removeAll()
             waiters.forEach { $0.resume(returning: settings) }
-            appendEvent(source: src, kind: "global", controlId: nil, channel: nil, note: nil, controller: nil, value: nil, mode: nil, message: "Global settings (\(settings.deviceModeName), LED \(settings.ledPercent)%)")
+            if ownership != .standalone {
+                appendEvent(source: src, kind: "global", controlId: nil, channel: nil, note: nil, controller: nil, value: nil, mode: nil, message: "Global settings (\(settings.deviceModeName), LED \(settings.ledPercent)%)")
+            }
+            applyDeviceModeSetting(settings)
 
         case .projectReply(let project):
             cachedProjects[project.slot] = project
@@ -930,6 +1003,7 @@ final class OverlayModel: ObservableObject {
             return .ok
 
         case .mode(let mode):
+            if let blocked = standaloneBlock { return blocked }
             guard let transport, transport.sendSysEx(APC64Protocol.padModeRequest(mode), portHint: "DAW") else {
                 return .error("no APC64 DAW destination connected")
             }
@@ -939,6 +1013,7 @@ final class OverlayModel: ObservableObject {
             return .ok
 
         case .oled(let row, let text):
+            if let blocked = standaloneBlock { return blocked }
             guard let transport, transport.sendSysEx(APC64Protocol.oledText(row: row, text: text), portHint: "DAW") else {
                 return .error("no APC64 DAW destination connected")
             }
@@ -946,12 +1021,14 @@ final class OverlayModel: ObservableObject {
             return .ok
 
         case .oledColor(let color):
+            if let blocked = standaloneBlock { return blocked }
             guard let transport, transport.sendChannelMIDI(APC64Protocol.oledBacklight(color: color), portHint: "DAW") else {
                 return .error("no APC64 DAW destination connected")
             }
             return .ok
 
         case .led(let controlID, let color, let behavior):
+            if let blocked = standaloneBlock { return blocked }
             let resolvedID = ControlID.normalize(controlID) ?? controlID
             guard let msg = APC64Protocol.controlLEDMessage(id: resolvedID, color: color, behavior: behavior) else {
                 return .error("control has no addressable DAW LED: \(controlID)")
@@ -967,6 +1044,7 @@ final class OverlayModel: ObservableObject {
             return .ok
 
         case .ledClear:
+            if let blocked = standaloneBlock { return blocked }
             guard let transport else { return .error("no APC64 DAW destination connected") }
             var sentAny = false
             for note: UInt8 in 0...126 {
@@ -978,6 +1056,7 @@ final class OverlayModel: ObservableObject {
             return sentAny ? .ok : .error("no APC64 DAW destination connected")
 
         case .stripLED(let strip, let mode, let color, let value):
+            if let blocked = standaloneBlock { return blocked }
             guard let transport else { return .error("no APC64 DAW destination connected") }
             guard let modeMsg = APC64Protocol.stripLEDModeMessage(strip: strip, mode: mode),
                   transport.sendChannelMIDI(modeMsg, portHint: "DAW") else {
@@ -1481,7 +1560,7 @@ extension OverlayModel {
         }
         switch activeDevice {
         case .apc64:
-            if ownership == .activeDAW { releaseDAWMode() }
+            if ownership == .activeDAW || ownership == .standalone { releaseDAWMode() }
         case .launchpad:
             launchpad.release()
         }

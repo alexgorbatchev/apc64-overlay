@@ -178,8 +178,8 @@ enum Command: Equatable {
             }
             return .success(.mode(parsed))
         case "oled":
-            guard let rowStr = args.first, let row = UInt8(rowStr), row <= 1 else {
-                return .failure(CmdError("usage: oled <0|1> <text>"))
+            guard let rowStr = args.first, let row = UInt8(rowStr), row <= 2 else {
+                return .failure(CmdError("usage: oled <0|1|2> <text>"))
             }
             let text = args.count > 1 ? args.dropFirst().joined(separator: " ") : ""
             return .success(.oled(row: row, text: text))

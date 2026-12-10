@@ -221,6 +221,10 @@ final class PadCoachTests: XCTestCase {
         XCTAssertEqual(model.deviceMode, .stepSeq)
         XCTAssertEqual(model.handle("oled 0 ADD SNARE").text(), "ok")
         XCTAssertEqual(model.oledLines[0], "ADD SNARE")
+        XCTAssertEqual(model.handle("oled 2 THIRD LINE").text(), "ok")
+        XCTAssertEqual(model.oledLines[2], "THIRD LINE")
+        XCTAssertEqual(mock.sentSysEx.last?.0, APC64Protocol.oledText(row: 2, text: "THIRD LINE"))
+        XCTAssertTrue(model.handle("oled 3 NOPE").text().hasPrefix("error:"))
         XCTAssertEqual(model.handle("oled-color 13").text(), "ok")
         XCTAssertEqual(model.handle("led pad:-3,4 21 6").text(), "ok")
         XCTAssertEqual(mock.sentChannel.last?.0, [0x96, 19, 21])
@@ -699,5 +703,10 @@ final class PadCoachTests: XCTestCase {
             FaceplateView(model: chordModel, resources: resources)
         }
         try render("05-note-chord-calibrated.png", rootView: chordBackdropView)
+
+        // 6. A step with a held control and two ordered presses: HOLD, then numbered arrows
+        let orderModel = OverlayModel(startServices: false, autoClaimDAW: true)
+        _ = orderModel.handle(#"show custom pad:3,2 --hold shift --text "Open the Global menu, then pick Standalone""#)
+        try render("06-numbered-presses.png", rootView: FaceplateView(model: orderModel, resources: resources))
     }
 }

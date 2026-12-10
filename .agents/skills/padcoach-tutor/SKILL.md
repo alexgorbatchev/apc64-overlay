@@ -4,7 +4,7 @@ description: Use when tutoring, coaching, or guiding a user hands-free on an Aka
 author: alexgorbatchev
 metadata:
   created_on: 2026-12-09 11:23
-  last_modified: 2026-12-09 17:15
+  last_modified: 2026-12-09 22:00
   status: current
 ---
 
@@ -17,12 +17,14 @@ Load [CLI contract and state schema](references/cli-and-state.md) before constru
 3. Match APC64 ownership to the user's host before sending any APC64 hardware output (Launchpad ownership is in its reference):
    - **openDAW or standalone:** keep default `daw-host` mode (`claim`). Notes, velocity, poly aftertouch, and custom CCs continue flowing to `APC64 Notes` and `APC64 Custom` while the proxy receives DAW-port presses, mode reports, and touch strips and can drive OLED and Session LEDs.
    - **Ableton Live or Bitwig:** launch with `--passive` or run `padcoach release`. Do not run `claim`, `mode`, `led`, `led-clear`, `oled`, `oled-color`, or `strip-led` while another DAW owns the `DAW` port.
+   - **`ownership` is `standalone`:** the APC64's Device Mode is Standalone, so it ignores host control: no button presses, mode reports, LEDs or OLED, and output commands return `error:`. The app shows the switch on the HUD (hold SHIFT, press CUSTOM, then the leftmost lit pad in row 3) and claims the device as soon as it reads Ableton Live mode. Point the user at the HUD; ask before using `global-set device-mode=ableton` instead.
 4. If `connected` is `false` in `state`, tell the user no USB MIDI ports for the active device are visible and continue only HUD-only instruction until hardware appears.
 
 ## Hands-free voice tutoring loop
 
 The user's hands stay on the controller and communication is over voice. The HUD has no interactive confirmation buttons (only Manual and Quit); never instruct the user to click anything in the HUD to confirm a step.
 
+- **Never prose alone:** every spoken or written instruction to press, hold, play or find a control must be on the HUD in the same turn. This applies to setup steps the device cannot report, such as Global menu changes.
 - **Single cues:** use `padcoach show <ctrl...> [--hold <ctrl>] [--color <c>] [--oled <t>] [--text <t>] [--expect <t>]`.
 - **Multi-step drills:** build incrementally so an error on step N never discards earlier steps:
   1. `padcoach seq start "<title>" [--auto-advance]`

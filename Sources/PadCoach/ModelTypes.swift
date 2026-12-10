@@ -41,12 +41,15 @@ struct Target: Codable, Equatable {
 enum ProxyOwnership: String, Codable, Equatable {
     case activeDAW = "daw-host"
     case passive = "passive"
+    /// Connected, but the APC64's Device Mode is Standalone, so it ignores host control.
+    case standalone = "standalone"
     case offline = "offline"
 
     var badgeLabel: String {
         switch self {
         case .activeDAW: return "DAW HOST"
         case .passive: return "PASSIVE"
+        case .standalone: return "STANDALONE"
         case .offline: return "OFFLINE"
         }
     }

@@ -21,6 +21,7 @@ Native macOS visual aid for voice-to-voice LLM tutoring on the Akai APC64 and th
 ## Tutor agent skill
 
 - Load [padcoach-tutor](.agents/skills/padcoach-tutor/SKILL.md) whenever operating `padcoach` to tutor, coach, or guide a user on an Akai APC64 or a Launchpad Pro MK3.
+- **Show every device instruction on the HUD:** whenever you ask the user to press, hold, play or find anything on a connected controller, including during development and hardware checks, put the same instruction on the HUD with `padcoach show` or a `seq` in the same turn. Use a `seq` for several steps, even when the device cannot report the presses. Never give device instructions in prose alone.
 - **Keep the tutor skill synchronized with app changes:** whenever any edit changes CLI commands, flags, control IDs, `state`/`events`/`watch` JSON fields, DAW ownership rules, Note calibration, chord recognition, LED/OLED/strip parameters, guarded SysEx keys/flags, or documented firmware limits, update [padcoach-tutor/SKILL.md](.agents/skills/padcoach-tutor/SKILL.md), [cli-and-state.md](.agents/skills/padcoach-tutor/references/cli-and-state.md) and, for Launchpad changes, [launchpad.md](.agents/skills/padcoach-tutor/references/launchpad.md) (plus `CLI.printUsage()` and [README.md](README.md) when user-facing CLI usage changes) in the same change.
 - Load `skill-writer` before revising files under `.agents/skills/padcoach-tutor/`.
 

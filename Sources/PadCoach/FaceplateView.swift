@@ -198,7 +198,8 @@ struct FaceplateView: View {
                             for: control,
                             scale: scale,
                             bounds: proxy.size,
-                            showPointer: idx == 0 || primaryList.count <= 2,
+                            showPointer: true,
+                            order: primaryList.count > 1 ? idx + 1 : nil,
                             expectedColorRaw: model.activeExpectedColor
                         )
                     }
@@ -289,14 +290,17 @@ struct FaceplateView: View {
         scale: CGFloat,
         bounds: CGSize,
         showPointer: Bool = true,
+        order: Int? = nil,
         expectedColorRaw: String? = nil
     ) -> some View {
         let scaled = scaleRect(control.rect, by: scale)
         let isTopRow = control.rect.minY < 25
         let isTrackSelect = control.id.hasPrefix("track:")
-        let badgeSize: CGSize = isTopRow
+        let baseBadge: CGSize = isTopRow
             ? CGSize(width: max(15, min(20, 15.5 * scale)), height: max(8.5, min(11.5, 8.6 * scale)))
             : CGSize(width: max(13.5, min(19, 13.8 * scale)), height: max(13.5, min(19, 13.8 * scale)))
+        // A numbered badge ("1 ↓") gives the press order when a step has several controls.
+        let badgeSize = order == nil ? baseBadge : CGSize(width: baseBadge.width * 1.9, height: max(baseBadge.height, 12 * min(scale, 1.4)))
         let badgeGap: CGFloat = isTopRow
             ? 1.2 * scale
             : isTrackSelect ? 9.2 * scale : 3.2 * scale
@@ -323,8 +327,8 @@ struct FaceplateView: View {
                 .position(x: scaled.midX, y: scaled.midY)
 
             if showPointer {
-                Text(control.pointerSide.symbol)
-                    .font(.system(size: isTopRow ? max(8.5, badgeSize.height * 0.82) : max(9.5, badgeSize.height * 0.62), weight: .black))
+                Text(order.map { "\($0) \(control.pointerSide.symbol)" } ?? control.pointerSide.symbol)
+                    .font(.system(size: order != nil ? max(9.5, badgeSize.height * 0.72) : isTopRow ? max(8.5, badgeSize.height * 0.82) : max(9.5, badgeSize.height * 0.62), weight: .black))
                     .foregroundStyle(.black)
                     .frame(width: badgeSize.width, height: badgeSize.height)
                     .background(accentYellow, in: RoundedRectangle(cornerRadius: isTopRow ? 3 : 4))
@@ -464,9 +468,9 @@ struct FaceplateView: View {
                                 .font(AppFonts.font(size: 9.5, weight: .bold))
                                 .foregroundStyle(Color(white: 0.7))
                         }
-                        ForEach(step.controls.prefix(2), id: \.self) { id in
+                        ForEach(Array(step.controls.prefix(2).enumerated()), id: \.element) { idx, id in
                             let name = model.activeCatalog.displayName(for: id) ?? id.uppercased()
-                            Text(name)
+                            Text(step.controls.count > 1 ? "\(idx + 1) \(name)" : name)
                                 .font(AppFonts.font(size: 8.5, weight: .bold))
                                 .foregroundStyle(.black)
                                 .padding(.horizontal, 5)

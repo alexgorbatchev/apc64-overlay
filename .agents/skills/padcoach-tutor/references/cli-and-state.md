@@ -23,7 +23,7 @@ Key top-level fields returned by `padcoach state` (alias `status`). With the Lau
 |---|---|---|
 | `device` | `"apc64" \| "launchpad"` | Active device; the remaining fields describe it |
 | `connected` | `bool` | At least one MIDI port of the active device detected |
-| `ownership` | `"daw-host" \| "passive" \| "offline"`, plus `"programmer"` on the Launchpad | Current proxy ownership state |
+| `ownership` | `"daw-host" \| "passive" \| "standalone" \| "offline"`, plus `"programmer"` on the Launchpad | Current proxy ownership state; `standalone` means the APC64's Device Mode blocks host control until it is switched to Ableton Live |
 | `dawModeActive` | `bool` | Whether DAW host SysEx mode is claimed |
 | `currentMode` | `"session" \| "overview" \| "note" \| "chord" \| "drum" \| "step-seq" \| "project" \| "custom" \| "unknown"` | Last mode reported by hardware (`0x19`) or set via `mode` |
 | `page` | `int` (Launchpad only) | Page of the current Launchpad layout (Custom 0–7, Sequencer views 0–3); `currentMode` holds the layout name, e.g. `note`, `sequencer`, `programmer` |
@@ -34,7 +34,7 @@ Key top-level fields returned by `padcoach state` (alias `status`). With the Lau
 | `chordTrail` | `[string]` | Most recent recognized chord symbols (newest first, up to 16) |
 | `noteCalibration` | `{bottomLeftNote, bottomLeftName, topRightNote, topRightName, colStep, rowStep, layoutGuess, assumed}` (optional) | Active Note-view pad mapping persisted across launches |
 | `stripValues` | `{"1".."8": 0.0..1.0}` | Normalized 14-bit touch-strip positions |
-| `oledLines` | `{"0": string, "1": string}` | Last host-written OLED text rows |
+| `oledLines` | `{"0": string, "1": string, "2": string}` | Last host-written OLED text rows |
 | `deviceLights` | `{"<control-id>": {rgb: "#RRGGBB", behavior, source}}` (optional) | Lights mirrored on the HUD: `source` is `host` (your `led` commands, Session view, daw-host only) or `project` (slot 0 colours, Custom view); `behavior` uses the `led` codes |
 | `screenMarkers` | `[{number, kind, rect{x,y,width,height}, color, hidden, text?, window?{id, owner, bounds}}]` (optional) | Screen-pointer markers in global display points (`kind` is `point` or `box`; `hidden` once the user clicks the marker away) |
 | `manualPage` | `{page, highlights[rect], caption?}` (optional) | User-guide page open in the viewer; highlight rects are page points, top-left origin |
@@ -63,7 +63,7 @@ Key top-level fields returned by `padcoach state` (alias `status`). With the Lau
 - **Color syntax** (`led`, `strip-led`, `oled-color`, `project-pad`, `project-strip`): accepts palette index `0..127`, named color (`off`/`black`, `dim`/`dimwhite`, `gray`/`grey`, `white`, `red`, `orange`/`amber`, `yellow`, `lime`, `green`, `mint`, `teal`, `cyan`, `blue`, `purple`/`violet`, `magenta`, `pink`), or `#RRGGBB` hex (snapped to the nearest of the 128 hardware palette entries for MIDI commands, exact RGB bytes for Project SysEx).
 - **`led <ctrl> <color> [behavior]`:** `behavior` is `0..15` (MIDI channel offset, default `6` = 100% solid). Values `0..6` step solid brightness (`0` = 10% up to `6` = 100%); `7..15` select hardware pulse/blink rates. For single-LED buttons, `color=0`/`off` turns the LED off and any non-zero color lights it using `behavior`.
 - **`strip-led <1..8> <mode> [color] [value14Bit]`:** `mode` values: `0` = off, `1` = unipolar bar, `2` = unipolar peak/accent, `3` = bipolar bar around center dot, `4` = bipolar accent. `value14Bit` is `0..16383` (midpoint `8192`).
-- **`oled <0|1> <text>`:** truncates to 14 printable ASCII characters per row.
+- **`oled <0|1|2> <text>`:** writes one of the three OLED lines, truncated to 14 printable ASCII characters.
 
 ## Guarded SysEx editing keys and flags
 

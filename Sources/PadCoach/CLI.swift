@@ -142,7 +142,7 @@ struct CLI {
         APC64 Proxy & Hardware Control:
           claim | release                        Enable or disable APC64 DAW host mode
           mode <session|overview|note|chord|drum|step-seq|project|custom>
-          oled <0|1> <text>                      Write text (<=14 ASCII) to hardware OLED
+          oled <0|1|2> <text>                    Write text (<=14 ASCII) to an OLED line
           oled-color <0..127|name|#RRGGBB>       Set OLED backlight color
           led <ctrl> <0..127|name|#hex> [0..15]  Set physical pad/button LED
           led-clear                              Clear host-drawn LEDs
