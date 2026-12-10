@@ -4,7 +4,7 @@ description: Use when tutoring, coaching, or guiding a user hands-free on an Aka
 author: alexgorbatchev
 metadata:
   created_on: 2026-12-09 11:23
-  last_modified: 2026-12-09 22:00
+  last_modified: 2026-12-09 22:45
   status: current
 ---
 
@@ -66,7 +66,7 @@ Never guess whether the user pressed the right control—verify from live teleme
 - **Snapshot:** `padcoach state` returns current mode, ownership, held controls, held notes, `currentChord`, `chordTrail`, `noteCalibration`, strip positions, active sequence progress, and `latestSeq`.
 - **Blocking live stream (preferred while waiting for the user to act):** `padcoach watch --from <latestSeq> --count <N>` emits newline-delimited event JSON as hardware inputs arrive and exits after `N` events.
 - **Polling fallback:** `padcoach events <latestSeq>` returns only events newer than `latestSeq`.
-- **Note-mode calibration:** in `note` mode, the APC64 only sends MIDI notes on `APC64 Notes`, not pad coordinates. Check `noteCalibration` in `state` before expecting Note-mode pads to illuminate on the HUD or auto-advance. If absent, run `padcoach calibrate start` (guides a 2-tap bottom-left then top-right corner tap) or `padcoach calibrate set <bottom-left> <top-right>`. Calibrated pads light only while `currentMode` is `note`; Chord and Step Seq notes are never mapped to pads.
+- **Note-mode calibration:** in `note` mode, the APC64 only sends MIDI notes on `APC64 Notes`, not pad coordinates. Check `noteCalibration` in `state` before expecting Note-mode pads to illuminate on the HUD or auto-advance. If absent, or `assumed` is `true` with `layoutGuess` `linear-assumed`, run `padcoach calibrate start`: the HUD asks for the bottom-left and top-right pads, and for in-key (scale) layouts continues through the bottom row and the pad above the bottom-left one (10 taps); a tap that does not fit restarts it. `calibrate set <bottom-left> <top-right>` covers only even chromatic grids. If `currentMode` is `unknown` (for example after the app restarts), run `padcoach mode note` while the user is in Note view. Calibrated pads light only while `currentMode` is `note`; a note on several pads credits the one the current step asks for; Chord and Step Seq notes are never mapped to pads.
 - **Custom-mode pads:** in `custom` view (daw-host only) the app reads slot 0, the loaded project, and maps Custom-port notes to pads by their note and channel. Custom pad presses therefore appear in `heldControls` and events and can auto-advance, unless two pads send the same note on the same channel.
 - **HUD mirror:** `state.deviceLights` lists the lights the HUD shows as certain. In Session view these are the LEDs you lit with `led` (the app repaints them whenever the device returns to Session, because the device wipes them). In Custom view they are the project's rest and pressed colours. Other views mirror nothing, because the device draws its own pads there. Colours approximate the hardware palette; whether each control is lit, and its brightness, pulse or blink, are exact.
 - **Chord coaching:** read `currentChord.symbol` (held chord) and `chordTrail` (recent chords) from `state` to evaluate harmonic exercises directly.

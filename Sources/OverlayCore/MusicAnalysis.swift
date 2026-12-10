@@ -131,6 +131,10 @@ public enum CalibrationPhase: Equatable {
     case idle
     case waitingBottomLeft
     case waitingTopRight(bottomLeftNote: UInt8)
+    /// The two corners fit no even grid: collect the rest of the bottom row, left to right.
+    case waitingBottomRow(topRightNote: UInt8, notes: [UInt8])
+    /// Then the pad directly above the bottom-left one, which gives the row offset.
+    case waitingAboveBottomLeft(topRightNote: UInt8, bottomRow: [UInt8])
 }
 
 /// Calibrated mapping from incoming Note-mode MIDI notes to the pads of an 8x8 grid.
@@ -140,29 +144,30 @@ public struct NoteCalibration: Codable, Equatable {
     public let colStep: Int
     public let rowStep: Int
     public let layoutGuess: String
+    /// Measured layouts: the eight bottom-row notes, left to right. Every row repeats this
+    /// note sequence shifted by `rowShift` positions (in-key layouts skip out-of-scale notes).
+    public let bottomRow: [Int]?
+    public let rowShift: Int?
+
+    /// Layouts the two corner taps identify on their own.
+    static let evenGrids: [Int: (rowStep: Int, name: String)] = [
+        42: (5, "chromatic-4ths"),
+        35: (4, "chromatic-maj3rds"),
+        28: (3, "chromatic-min3rds"),
+        63: (8, "chromatic-sequential"),
+        91: (12, "chromatic-octaves"),
+    ]
 
     public init(bottomLeftNote: UInt8, topRightNote: UInt8) {
         self.bottomLeftNote = bottomLeftNote
         self.topRightNote = topRightNote
+        self.bottomRow = nil
+        self.rowShift = nil
         let span = Int(topRightNote) - Int(bottomLeftNote)
-        // Common grid Note layouts across 7 column steps + 7 row steps:
-        // Chromatic 4ths: 7*1 + 7*5 = 42
-        // Chromatic 3rds: 7*1 + 7*3 = 28 (minor 3rds) or 7*1 + 7*4 = 35 (major 3rds)
-        // Sequential chromatic: 7*1 + 7*8 = 63
-        // Chromatic octave rows: 7*1 + 7*12 = 91
-        switch span {
-        case 42:
-            self.colStep = 1; self.rowStep = 5; self.layoutGuess = "chromatic-4ths"
-        case 35:
-            self.colStep = 1; self.rowStep = 4; self.layoutGuess = "chromatic-maj3rds"
-        case 28:
-            self.colStep = 1; self.rowStep = 3; self.layoutGuess = "chromatic-min3rds"
-        case 63:
-            self.colStep = 1; self.rowStep = 8; self.layoutGuess = "chromatic-sequential"
-        case 91:
-            self.colStep = 1; self.rowStep = 12; self.layoutGuess = "chromatic-octaves"
-        default:
-            // Approximate uniform grid stride for custom/diatonic scales
+        if let grid = Self.evenGrids[span] {
+            self.colStep = 1; self.rowStep = grid.rowStep; self.layoutGuess = grid.name
+        } else {
+            // Approximate uniform grid stride; `calibrate start` measures these layouts instead.
             self.colStep = max(1, Int((Double(max(7, span)) / 42.0).rounded()))
             let remaining = max(7, span - 7 * self.colStep)
             self.rowStep = max(1, Int((Double(remaining) / 7.0).rounded()))
@@ -170,8 +175,43 @@ public struct NoteCalibration: Codable, Equatable {
         }
     }
 
+    /// A layout measured from the whole bottom row, the pad above the bottom-left one and the
+    /// top-right pad. Returns nil when the taps fit no repeating layout or the top-right check
+    /// fails, which means a pad was missed or tapped out of order.
+    public init?(bottomRow: [UInt8], aboveBottomLeftNote: UInt8, topRightNote: UInt8) {
+        guard bottomRow.count == 8, zip(bottomRow, bottomRow.dropFirst()).allSatisfy({ $0 < $1 }) else { return nil }
+        let row = bottomRow.map(Int.init)
+        guard let sequence = Self.noteSequence(bottomRow: row),
+              let shift = (1...64).first(where: { sequence($0) == Int(aboveBottomLeftNote) }),
+              sequence(7 + 7 * shift) == Int(topRightNote) else { return nil }
+        self.bottomLeftNote = bottomRow[0]
+        self.topRightNote = topRightNote
+        self.bottomRow = row
+        self.rowShift = shift
+        let steps = Set(zip(row, row.dropFirst()).map { $1 - $0 })
+        self.colStep = steps.count == 1 ? steps.first! : 0
+        self.rowStep = Int(aboveBottomLeftNote) - row[0]
+        self.layoutGuess = steps.count == 1 ? "measured-grid" : "in-key"
+    }
+
+    /// The note at position `k` of the bottom row's sequence, extended to the right: either an
+    /// even step, or a scale that repeats every octave.
+    static func noteSequence(bottomRow row: [Int]) -> ((Int) -> Int)? {
+        if let period = (2...7).first(where: { p in (0..<(8 - p)).allSatisfy { row[$0 + p] - row[$0] == 12 } }) {
+            return { k in row[k % period] + 12 * (k / period) }
+        }
+        let steps = Set(zip(row, row.dropFirst()).map { $1 - $0 })
+        if steps.count == 1, let step = steps.first {
+            return { k in row[0] + k * step }
+        }
+        return nil
+    }
+
     public func noteForPad(rowFromTop: Int, col: Int) -> Int {
         let rowFromBottom = 8 - rowFromTop
+        if let bottomRow, let rowShift, let sequence = Self.noteSequence(bottomRow: bottomRow) {
+            return sequence((col - 1) + rowFromBottom * rowShift)
+        }
         return Int(bottomLeftNote) + rowFromBottom * rowStep + (col - 1) * colStep
     }
 
@@ -189,7 +229,7 @@ public struct NoteCalibration: Codable, Equatable {
     }
 
     public func jsonObject() -> [String: Any] {
-        [
+        var obj: [String: Any] = [
             "bottomLeftNote": Int(bottomLeftNote),
             "bottomLeftName": MIDINote.name(bottomLeftNote),
             "topRightNote": Int(topRightNote),
@@ -197,7 +237,11 @@ public struct NoteCalibration: Codable, Equatable {
             "colStep": colStep,
             "rowStep": rowStep,
             "layoutGuess": layoutGuess,
-            "assumed": true,
+            // Two-tap layouts are inferred from the corners; measured layouts are exact.
+            "assumed": bottomRow == nil,
         ]
+        if let bottomRow { obj["bottomRow"] = bottomRow }
+        if let rowShift { obj["rowShift"] = rowShift }
+        return obj
     }
 }

@@ -169,6 +169,7 @@ final class OverlayModel: ObservableObject {
     let runtimeDirectory: URL
     let backupsDirectory: URL
     private let autoClaimDAW: Bool
+    private let persistsCalibration: Bool
     private var server: SocketServer?
     private var midi: MIDIObserver?
     var transport: APC64Transport?
@@ -202,6 +203,9 @@ final class OverlayModel: ObservableObject {
         self.activeDevice = store.state.activeDevice.flatMap(ControllerKind.init(rawValue:)) ?? .apc64
         self.launchpad = launchpad ?? LaunchpadDriver(startServices: startServices)
         self.runtimeDirectory = runtimeDirectory ?? RuntimePaths.directory()
+        // Calibration is saved only by the running app or a model given its own directory, so
+        // tests never overwrite the user's saved layout.
+        self.persistsCalibration = startServices || runtimeDirectory != nil
         self.backupsDirectory = backupsDirectory ?? RuntimePaths.backupsDirectory()
         self.autoClaimDAW = autoClaimDAW
         self.launchpad.session = self
@@ -705,33 +709,40 @@ final class OverlayModel: ObservableObject {
         switch calibrationPhase {
         case .waitingBottomLeft:
             calibrationPhase = .waitingTopRight(bottomLeftNote: note)
-            let step = SequenceStep(
-                index: 2,
-                instruction: "Calibration 2/2: Tap top-right pad (1,8)",
-                action: "press",
-                hold: [],
-                controls: ["pad:1,8"],
-                expectedColor: "cyan",
-                expectedOled: nil,
-                expectedText: "Bottom-left captured: \(MIDINote.name(note)) (\(note))",
-                completed: false,
-                observed: false
-            )
-            sequence = TutorSequence(title: "Note Calibration", autoAdvance: false, currentIndex: 0, steps: [step])
-            syncTargetFromSequence()
+            showCalibrationStep(pad: "pad:1,8", tap: 2, of: 2, instruction: "Tap the top-right pad", captured: note)
             return "pad:8,1"
         case .waitingTopRight(let bl):
-            if note > bl {
-                let cal = NoteCalibration(bottomLeftNote: bl, topRightNote: note)
-                noteCalibration = cal
-                saveCalibration(cal)
-                calibrationPhase = .idle
-                sequence = nil
-                target = Target()
-                appendEvent(source: "Proxy", kind: "calibration", controlId: nil, channel: nil, note: nil, controller: nil, value: nil, mode: nil, message: "Calibrated Note view (\(cal.layoutGuess))")
-                return "pad:1,8"
+            guard note > bl else { return nil }
+            let cal = NoteCalibration(bottomLeftNote: bl, topRightNote: note)
+            if cal.layoutGuess == "linear-assumed" {
+                // The corners fit no even grid, so this is an in-key (scale) layout: measure it.
+                calibrationPhase = .waitingBottomRow(topRightNote: note, notes: [bl])
+                showCalibrationStep(pad: "pad:8,2", tap: 3, of: 10, instruction: "In-key layout: tap the bottom row, left to right", captured: note)
+            } else {
+                finishCalibration(cal)
             }
-            return nil
+            return "pad:1,8"
+        case .waitingBottomRow(let topRight, var notes):
+            guard let last = notes.last, note > last else { return nil }
+            notes.append(note)
+            if notes.count == 8 {
+                calibrationPhase = .waitingAboveBottomLeft(topRightNote: topRight, bottomRow: notes)
+                showCalibrationStep(pad: "pad:7,1", tap: 10, of: 10, instruction: "Tap the pad above the bottom-left one", captured: note)
+            } else {
+                calibrationPhase = .waitingBottomRow(topRightNote: topRight, notes: notes)
+                showCalibrationStep(pad: "pad:8,\(notes.count + 1)", tap: notes.count + 2, of: 10, instruction: "Tap the next pad in the bottom row", captured: note)
+            }
+            return "pad:8,\(notes.count)"
+        case .waitingAboveBottomLeft(let topRight, let bottomRow):
+            if let cal = NoteCalibration(bottomRow: bottomRow, aboveBottomLeftNote: note, topRightNote: topRight) {
+                finishCalibration(cal)
+            } else {
+                // A missed or out-of-order tap: start over rather than keep a wrong map.
+                appendEvent(source: "Proxy", kind: "calibration", controlId: nil, channel: nil, note: nil, controller: nil, value: nil, mode: nil, message: "Calibration taps did not fit one layout; starting again")
+                calibrationPhase = .waitingBottomLeft
+                showCalibrationStep(pad: "pad:8,1", tap: 1, of: 2, instruction: "Those taps did not fit one layout. Start again: tap the bottom-left pad", captured: nil)
+            }
+            return "pad:7,1"
         case .idle:
             // The calibrated layout describes Note view only; Chord and Step notes, or notes
             // arriving while the view is unknown, cannot be placed on a pad with certainty.
@@ -740,8 +751,37 @@ final class OverlayModel: ObservableObject {
             for p in pads {
                 calibratedHeldPads.insert(p)
             }
-            return pads.first
+            // In-key layouts repeat notes across rows, and the note cannot say which copy was
+            // played; prefer the pad the current step asks for so the drill can advance.
+            let wanted = sequence?.currentStep?.controls ?? []
+            return pads.first(where: { wanted.contains($0) }) ?? pads.first
         }
+    }
+
+    private func showCalibrationStep(pad: String, tap: Int, of total: Int, instruction: String, captured: UInt8?) {
+        let step = SequenceStep(
+            index: 1,
+            instruction: "Calibration \(tap)/\(total): \(instruction)",
+            action: "press",
+            hold: [],
+            controls: [pad],
+            expectedColor: "cyan",
+            expectedOled: nil,
+            expectedText: captured.map { "Last tap: \(MIDINote.name($0)) (\($0))" } ?? "Tap pads in Note view",
+            completed: false,
+            observed: false
+        )
+        sequence = TutorSequence(title: "Note Calibration", autoAdvance: false, currentIndex: 0, steps: [step])
+        syncTargetFromSequence()
+    }
+
+    private func finishCalibration(_ cal: NoteCalibration) {
+        noteCalibration = cal
+        saveCalibration(cal)
+        calibrationPhase = .idle
+        sequence = nil
+        target = Target()
+        appendEvent(source: "Proxy", kind: "calibration", controlId: nil, channel: nil, note: nil, controller: nil, value: nil, mode: nil, message: "Calibrated Note view (\(cal.layoutGuess))")
     }
 
     private var calibrationFileURL: URL {
@@ -757,12 +797,14 @@ final class OverlayModel: ObservableObject {
     }
 
     private func saveCalibration(_ cal: NoteCalibration) {
+        guard persistsCalibration else { return }
         if let data = try? JSONEncoder().encode(cal) {
             try? data.write(to: calibrationFileURL)
         }
     }
 
     private func clearSavedCalibration() {
+        guard persistsCalibration else { return }
         try? FileManager.default.removeItem(at: calibrationFileURL)
     }
 
@@ -1104,20 +1146,7 @@ final class OverlayModel: ObservableObject {
         case .calibrateStart:
             calibrationPhase = .waitingBottomLeft
             calibratedHeldPads.removeAll()
-            let step = SequenceStep(
-                index: 1,
-                instruction: "Calibration 1/2: Tap bottom-left pad (8,1)",
-                action: "press",
-                hold: [],
-                controls: ["pad:8,1"],
-                expectedColor: "cyan",
-                expectedOled: nil,
-                expectedText: "Tap bottom-left, then top-right pad in Note mode",
-                completed: false,
-                observed: false
-            )
-            sequence = TutorSequence(title: "Note Calibration", autoAdvance: false, currentIndex: 0, steps: [step])
-            syncTargetFromSequence()
+            showCalibrationStep(pad: "pad:8,1", tap: 1, of: 2, instruction: "Tap the bottom-left pad in Note view", captured: nil)
             return .json(["phase": "waiting-bottom-left"])
 
         case .calibrateSet(let bl, let tr):
