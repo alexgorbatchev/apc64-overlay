@@ -17,11 +17,24 @@ PadCoach supports the Akai APC64 and the Novation Launchpad Pro [MK3], one devic
 
 Regenerate these with `just readme-images` after HUD changes.
 
+## Install
+
+Get the latest release (macOS 13 or later on Apple silicon):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/alexgorbatchev/padcoach/main/install.sh | sh
+```
+
+This puts `PadCoach.app` in `~/Applications` and links the `padcoach` command into `~/.local/bin`. Run the same command again to update; set `PADCOACH_VERSION=0.1.0` to pin a release, or `PADCOACH_APP_DIR` / `PADCOACH_BIN_DIR` to install elsewhere. Archives are also on the [releases page](https://github.com/alexgorbatchev/padcoach/releases/latest); they are ad-hoc signed, so a copy downloaded in a browser needs `xattr -dr com.apple.quarantine PadCoach.app` before macOS will open it.
+
+Start the HUD with `open -a PadCoach` (or `padcoach` in a terminal), then let your agent drive it; `padcoach --version` prints the installed version.
+
 ## Quick reference
 
 | Section | Use |
 |---|---|
-| [Run](#run) | Build and launch the HUD/proxy |
+| [Install](#install) | Get the latest release |
+| [Run](#run) | Build and launch the HUD/proxy from source |
 | [Control & proxy CLI](#control--proxy-cli) | Query device state/events or drive LEDs, OLED, modes, and SysEx |
 | [Launchpad Pro MK3](#launchpad-pro-mk3) | Second device: modes, lighting, and what is still unverified |
 | [Hardware capabilities & limits](#hardware-capabilities--limits) | Verified firmware 1.2.1.6 surface & SysEx boundaries |

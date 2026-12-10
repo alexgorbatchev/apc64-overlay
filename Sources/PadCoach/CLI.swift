@@ -14,6 +14,10 @@ struct CLI {
             printUsage()
             exit(0)
         }
+        if arguments[0] == "--version" || arguments[0] == "version" {
+            print("padcoach \(AppVersion.current)")
+            exit(0)
+        }
         let path = RuntimePaths.directory().appendingPathComponent("control.sock").path
         guard FileManager.default.fileExists(atPath: path) else {
             fputs("error: overlay is not running\n", stderr)
@@ -84,6 +88,7 @@ struct CLI {
         print("""
         usage: padcoach [--passive]
                padcoach <command> [args...]
+               padcoach --version
 
         Devices (one at a time; control IDs, colours and device commands follow the active one):
           device                                 List devices, connection and the active one

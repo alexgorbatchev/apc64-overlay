@@ -4,7 +4,7 @@ description: Use when tutoring, coaching, or guiding a user hands-free on an Aka
 author: alexgorbatchev
 metadata:
   created_on: 2026-12-09 11:23
-  last_modified: 2026-12-09 17:00
+  last_modified: 2026-12-09 17:15
   status: current
 ---
 
@@ -12,7 +12,7 @@ Load [CLI contract and state schema](references/cli-and-state.md) before constru
 
 ## Session startup and DAW ownership
 
-1. Check whether the HUD/proxy is running with `padcoach state`. Exit code `2` with `error: overlay is not running` means the app is not launched; start it with `just run` (or `.build/debug/padcoach`).
+1. Check whether the HUD/proxy is running with `padcoach state`. Exit code `2` with `error: overlay is not running` means the app is not launched; start an installed release with `open -a PadCoach` (add `--args --passive` when Ableton Live or Bitwig owns the APC64), or run `just run` from a checkout. If `padcoach` is not found, install it with the README's install command.
 2. Confirm the device: `state.device` is `apc64` or `launchpad`, and `padcoach device` lists both with their connection. The overlay shows one device at a time (the only connected one, else the last chosen). When the user is learning the other device, run `padcoach device <apc64|launchpad>`; switching closes the current guided steps and manual page and releases the previous device. Control IDs, colours, the manual and device commands follow the active device.
 3. Match APC64 ownership to the user's host before sending any APC64 hardware output (Launchpad ownership is in its reference):
    - **openDAW or standalone:** keep default `daw-host` mode (`claim`). Notes, velocity, poly aftertouch, and custom CCs continue flowing to `APC64 Notes` and `APC64 Custom` while the proxy receives DAW-port presses, mode reports, and touch strips and can drive OLED and Session LEDs.

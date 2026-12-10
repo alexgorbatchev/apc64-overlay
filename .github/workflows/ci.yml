@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install just
+        run: brew install just
+      - name: Cache SwiftPM build outputs
+        uses: actions/cache@v6
+        with:
+          path: .build
+          key: swift-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift') }}-${{ github.sha }}
+          restore-keys: |
+            swift-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift') }}-
+      - name: Tests and build
+        timeout-minutes: 15
+        run: just check
+      - name: Release bundle
+        timeout-minutes: 10
+        run: just release-archives 0.0.0-ci

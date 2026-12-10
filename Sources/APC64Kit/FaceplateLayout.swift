@@ -4,7 +4,10 @@ import SwiftUI
 
 public enum FaceplateAssets {
     public static let faceplateImage: NSImage? = {
-        guard let url = Bundle.module.url(forResource: "apc64-faceplate", withExtension: "png") else {
+        // A packaged PadCoach.app carries the image in Contents/Resources; SwiftPM's own lookup
+        // expects its resource bundle at the .app root, where code signing rejects it.
+        guard let url = PackagedApp.bundle?.url(forResource: "apc64-faceplate", withExtension: "png")
+            ?? Bundle.module.url(forResource: "apc64-faceplate", withExtension: "png") else {
             return nil
         }
         return NSImage(contentsOf: url)
